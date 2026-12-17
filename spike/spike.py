@@ -1,14 +1,14 @@
 # /// script
 # requires-python = ">=3.14"
-# dependencies = ["anthropic>=1", "pytest>=8"]
+# dependencies = ["anthropic>=1", "claude-agent-sdk>=0.2.198", "pytest>=8"]
 # ///
 """Throwaway feasibility spike for agent-bisect. See docs/spike.md.
 
 Commands:
   verify-tasks                       oracle fails on each task's start state, passes with its solution
   sandbox-check                      the pytest sandbox blocks forbidden actions
-  runs --task T --n N                record N fresh runs of task T
-  replay --run DIR --step K --n N    resample N rollouts from step K of a recorded run
+  runs --task T --n N [--backend B]  record N fresh runs of task T (B: api = API key, pro = Claude Code login)
+  replay --run DIR --step K --n N    resample N rollouts from step K of a recorded run (uses the run's backend)
   report                             pass rates, curves and token totals
 """
 
@@ -29,6 +29,7 @@ SPIKE = Path(__file__).resolve().parent
 TASKS = SPIKE / "tasks"
 RUNS = SPIKE / "runs"
 BUDGET_FILE = RUNS / "budget.json"
+CC_CWD = RUNS / "_claude_cwd"  # pro backend: fixed cwd, so Claude Code can find its sessions to fork
 INPUT_TOKEN_CAP = 25_000_000  # approved hard cap, counts cache reads and writes too
 MAX_STEPS = 40
 AGENT_MODEL = "claude-haiku-5-5"
@@ -157,6 +158,8 @@ def budget() -> dict:
 
 
 def charge(model: str, usage) -> tuple[int, int]:
+    if isinstance(usage, dict):  # the pro backend passes usage as a dict
+        usage = argparse.Namespace(**usage)
     inp = (usage.input_tokens or 0) + (usage.cache_read_input_tokens or 0) + (usage.cache_creation_input_tokens or 0)
     with _lock:
         b = budget()
@@ -233,7 +236,7 @@ def agent(client, task: str, workspace: Path, messages: list, model: str, out: P
         log.close()
     passed, oracle_out = oracle(task, workspace)
     (out / "oracle.txt").write_text(oracle_out)
-    result = {"task": task, "model": model, "status": status, "passed": passed,
+    result = {"task": task, "model": model, "backend": "api", "status": status, "passed": passed,
               "first_step": first_step, "last_step": step, "tokens": tokens}
     (out / "result.json").write_text(json.dumps(result, indent=1))
     clone_dir(workspace, out / "final")
@@ -300,37 +303,69 @@ def cmd_sandbox_check(_: argparse.Namespace) -> None:
     print(f"probe file written to home: {leaked}")
 
 
+STOPPING = ("budget_stopped", "rate_limited")  # these end a batch; such runs aren't counted
+
+
+def _batch(n: int, parallel: int, one) -> None:
+    """Run n jobs; once one is stopped by the budget or a rate limit, start no more."""
+    stop = threading.Event()
+
+    def job(_: int) -> dict | None:
+        if stop.is_set():
+            return None
+        r = one()
+        if r["status"] in STOPPING:
+            stop.set()
+        return r
+    with ThreadPoolExecutor(parallel) as pool:
+        for r in pool.map(job, range(n)):
+            if r is not None:
+                print(json.dumps(r), flush=True)
+    if stop.is_set():
+        print("Stopped early (budget or rate limit). Rerun later for the remaining runs.")
+
+
 def cmd_runs(a: argparse.Namespace) -> None:
-    import anthropic
-    client = anthropic.Anthropic()
-    with ThreadPoolExecutor(a.parallel) as pool:
-        for r in pool.map(lambda _: fresh_run(client, a.task, a.model), range(a.n)):
-            print(json.dumps(r))
+    if a.backend == "pro":
+        import pro
+        pro.ensure_no_api_key()
+        _batch(a.n, a.parallel, lambda: pro.fresh_run(a.task, a.model))
+    else:
+        import anthropic
+        client = anthropic.Anthropic()
+        _batch(a.n, a.parallel, lambda: fresh_run(client, a.task, a.model))
 
 
 def cmd_replay(a: argparse.Namespace) -> None:
-    import anthropic
-    client = anthropic.Anthropic()
-    with ThreadPoolExecutor(a.parallel) as pool:
-        for r in pool.map(lambda _: replay(client, Path(a.run), a.step, a.model), range(a.n)):
-            print(json.dumps(r))
+    run = Path(a.run)
+    if json.loads((run / "result.json").read_text()).get("backend", "api") == "pro":
+        import pro
+        pro.ensure_no_api_key()
+        _batch(a.n, a.parallel, lambda: pro.replay(run, a.step, a.model))
+    else:
+        import anthropic
+        client = anthropic.Anthropic()
+        _batch(a.n, a.parallel, lambda: replay(client, run, a.step, a.model))
 
 
 def cmd_report(_: argparse.Namespace) -> None:
-    for tdir in sorted(p for p in RUNS.iterdir() if p.is_dir()) if RUNS.exists() else []:
+    for tdir in sorted(p for p in RUNS.iterdir() if p.is_dir() and p != CC_CWD) if RUNS.exists() else []:
         runs = sorted(tdir.glob("run-*/result.json"))
         res = [json.loads(r.read_text()) for r in runs]
-        counted = [r for r in res if r["status"] != "budget_stopped"]
-        passes = sum(r["passed"] for r in counted)
-        print(f"\n== {tdir.name}: {passes}/{len(counted)} fresh runs pass")
+        if not res:
+            continue
+        print(f"\n== {tdir.name}")
+        for be in sorted({r.get("backend", "api") for r in res}):
+            counted = [r for r in res if r.get("backend", "api") == be and r["status"] not in STOPPING]
+            print(f"  {be}: {sum(r['passed'] for r in counted)}/{len(counted)} fresh runs pass")
         for r, path in zip(res, runs):
             run_dir = path.parent
-            print(f"  {run_dir.name}  {'PASS' if r['passed'] else 'FAIL'}  steps={r['last_step']}  status={r['status']}  "
+            print(f"  {run_dir.name}  {r.get('backend', 'api'):3}  {'PASS' if r['passed'] else 'FAIL'}  steps={r['last_step']}  status={r['status']}  "
                   f"in={r['tokens']['input']:,} (cache {r['tokens']['cache_read']:,}) out={r['tokens']['output']:,}")
             groups: dict[tuple[int, str], list[bool]] = {}
             for rr in sorted(run_dir.glob("replays/*/result.json")):
                 x = json.loads(rr.read_text())
-                if x["status"] != "budget_stopped":
+                if x["status"] not in STOPPING:
                     groups.setdefault((x["first_step"], x["model"]), []).append(x["passed"])
             for (step, model), ps in sorted(groups.items()):
                 print(f"      replay from step {step:>2} ({model}): {sum(ps)}/{len(ps)} pass")
@@ -350,6 +385,8 @@ def main() -> None:
     p.add_argument("--n", type=int, default=8)
     p.add_argument("--model", default=AGENT_MODEL)
     p.add_argument("--parallel", type=int, default=4)
+    p.add_argument("--backend", choices=["api", "pro"], default="api",
+                   help="api: ANTHROPIC_API_KEY, billed per token. pro: the Claude Code login (Pro/Max plan).")
     p.set_defaults(fn=cmd_runs)
     p = sub.add_parser("replay")
     p.add_argument("--run", required=True)

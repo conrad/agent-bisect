@@ -30,6 +30,11 @@ A throwaway experiment, run before Step 0, to test whether the core assumptions 
   - a minimal environment with no API keys.
 
   `spike.py sandbox-check` checks these.
+- **Two backends**, chosen with `runs --backend api|pro`. A replay always uses the backend of the run it starts from.
+  - `api` (default): calls the Messages API with `ANTHROPIC_API_KEY`, billed per token. The script controls the exact message list.
+  - `pro`: runs the same agent through the Claude Agent SDK (`spike/pro.py`), using the Claude Code login, so it counts against a Pro or Max plan's usage limits and needs no API key. All of Claude Code's own tools, settings, hooks, MCP servers and skills are turned off, the system prompt is the spike's, and the model sees only the same 4 tools, which run in the script through the same sandbox. Each run is a Claude Code session. Replay forks the session at the transcript entry just before step *k* (`resume_session_at`).
+  - **Known difference:** a forked session needs a new user message before it continues, so a `pro` replay from step *k* > 1 adds one user message, `Continue.`, after the restored history. The `api` backend adds nothing. Results from the two backends are reported separately and shouldn't be mixed.
+  - Hitting the plan's usage limit ends the batch early: the run that hit it is marked `rate_limited`, isn't counted, and no more runs start. Rerun later for the rest.
 - **No model fallbacks:** server-side refusal fallbacks are deliberately left off, because a fallback to another model would mix two models' behaviour in the measurements. A refusal ends the run and is recorded as such.
 
 ## Tasks
