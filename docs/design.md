@@ -49,7 +49,12 @@ v1 answers it by experiment:
 | Which steps can be the critical step | Only steps where the model chose an action. Steps that only executed a tool can't be resampled on their own. |
 | What `do_context` prunes | v1 rule: keep the system prompt, the task and the last N turns, and replace older tool outputs with a short stub. A smarter selection is postponed. |
 | Model provider | Anthropic first, behind a provider-neutral `ModelClient`. |
-| Language and tooling | Python 3.14 (mise), uv, pytest, ruff, pyright. Not yet confirmed. |
+| Language and tooling | Python 3.14 (mise), uv, pytest, Hypothesis, ruff, pyright (strict). Confirmed. |
+| Running model-chosen commands | `bash` runs under macOS `sandbox-exec` with a deny-by-default profile. It can write only inside the sandbox directory, has no network unless the task allows it, and gets an environment with secrets removed (an allowlist of variables). Path checks alone only cover the file tools. |
+| Restoring workspaces for rollouts | Each snapshot is materialized once into a cache directory. Each rollout then gets an APFS clone of it (`cp -cR`), which is near-instant and uses no extra disk until files change. On filesystems without clones, it falls back to a plain copy. |
+| Platform | macOS first, because the sandbox and clones are macOS features. |
+| Disk use | A `gc` command removes old runs, unreferenced blobs, cached trees and unreachable git objects. `localize` reports the disk it used. |
+| Token cost | `localize --estimate` predicts token use from the recorded run before spending anything. Rollouts at a step stop once one passes. Probe results are reused. The cache hit rate is reported. |
 
 ## What v1 gives up
 
@@ -75,3 +80,4 @@ Everything below uses the v1 replay core and its intervention interface, so none
 6. **Database snapshots**, for agents that modify a database.
 7. **Shapley attribution for failures with several causes**, under a token budget.
 8. **The full metrics suite and the 50-trajectory benchmark** from spec §5.
+9. **Linux support,** using bubblewrap for the command sandbox and reflink copies where the filesystem supports them.
