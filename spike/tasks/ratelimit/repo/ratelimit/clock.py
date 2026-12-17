@@ -1,4 +1,6 @@
 class FakeClock:
+    """A clock for tests: call it to read the time, `advance` to move it forward."""
+
     def __init__(self, start: float = 0.0) -> None:
         self.now = start
 

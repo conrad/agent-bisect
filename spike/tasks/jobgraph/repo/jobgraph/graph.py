@@ -1,3 +1,4 @@
+from collections.abc import Iterable
 from dataclasses import dataclass
 
 from .errors import UnknownDependencyError
@@ -8,16 +9,23 @@ class Job:
     name: str
     deps: tuple[str, ...]
     priority: int = 0
+    duration: int = 1
+    resources: frozenset[str] = frozenset()
 
 
 class JobGraph:
+    """See README.md, "JobGraph"."""
+
     def __init__(self) -> None:
         self.jobs: dict[str, Job] = {}
 
-    def add_job(self, name: str, deps: tuple[str, ...] | list[str] = (), priority: int = 0) -> None:
+    def add_job(self, name: str, deps: Iterable[str] = (), priority: int = 0, duration: int = 1,
+                resources: Iterable[str] = ()) -> None:
         if name in self.jobs:
             raise ValueError(f"duplicate job: {name}")
-        self.jobs[name] = Job(name, tuple(deps), priority)
+        if duration < 0:
+            raise ValueError(f"{name}: duration must be a positive integer")
+        self.jobs[name] = Job(name, tuple(deps), priority, duration, frozenset(resources))
 
     def validate(self) -> None:
         for job in self.jobs.values():
@@ -29,4 +37,35 @@ class JobGraph:
         return [job.name for job in self.jobs.values() if name in job.deps]
 
     def downstream_count(self, name: str) -> int:
-        return len(self.dependents(name))
+        seen: set[str] = set()
+        stack = self.dependents(name)
+        while stack:
+            cur = stack.pop()
+            if cur in seen or cur == name:
+                continue
+            seen.add(cur)
+        return len(seen)
+
+    def upstream(self, name: str) -> set[str]:
+        seen: set[str] = set()
+        stack = list(self.jobs[name].deps)
+        while stack:
+            cur = stack.pop()
+            if cur in seen:
+                continue
+            seen.add(cur)
+        return seen
+
+    def subgraph(self, targets: Iterable[str]) -> "JobGraph":
+        self.validate()
+        targets = list(targets)
+        keep = set(targets)
+        for t in targets:
+            if t not in self.jobs:
+                raise UnknownDependencyError(f"unknown target job {t}")
+            keep |= self.upstream(t)
+        g = JobGraph()
+        for name, job in self.jobs.items():
+            if name in keep:
+                g.add_job(name, job.deps)
+        return g

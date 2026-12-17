@@ -39,13 +39,16 @@ A throwaway experiment, run before Step 0, to test whether the core assumptions 
 
 ## Tasks
 
-The spike needs 4 tasks. Each is a small Python repo with a test-verified fix, hard enough that the agent sometimes fails.
+The spike needs at least 4 tasks. Each is a small Python repo with a test-verified fix, hard enough that the agent sometimes fails.
 
-**Chosen: tasks written for the spike** (option B; the user chose it over supplying real tasks). They're in `spike/tasks/`: `invoices`, `ratelimit`, `confload` and `jobgraph`. Each is a small multi-file Python library with a README specification and several bugs. Each task has:
+**Chosen: tasks written for the spike** (option B; the user chose it over supplying real tasks). They're in `spike/tasks/`: `invoices`, `ratelimit`, `confload`, `jobgraph` and `csvql`. Each is a multi-file Python library (about 250–700 lines) whose specification is split across `README.md` and `docs/`. Each task has:
 
-- **`repo/`**: the starting state the agent sees. Its `tests/` cover only one or two of the bugs.
-- **`hidden/`**: tests for the rest of the specification. The agent never sees them. The oracle runs pristine copies of the visible tests plus the hidden tests on a copy of the final workspace.
-- **`solution/`**: a reference fix. `spike.py verify-tasks` checks that the oracle fails at the start and passes with the solution.
+- **`repo/`**: the starting state the agent sees. Its `tests/` catch only 2 of the bugs.
+- **`hidden/`**: tests for the rest of the specification, at least one per bug. The agent never sees them. The oracle runs pristine copies of the visible tests plus the hidden tests on a copy of the final workspace.
+- **`solution/`**: the full reference library. `spike.py verify-tasks` checks that the oracle fails at the start and passes with the solution.
+- **`bugs.py`**: builds `repo/<package>` from `solution/<package>` by applying 16–18 independent bugs (`--skip` leaves some out to make a task easier). Each bug is caught by the hidden tests when applied alone.
+
+**Revision (2026-12-17).** The first versions of `invoices`, `ratelimit`, `confload` and `jobgraph` were ~100-line libraries with 3–5 bugs. Haiku 5.5 passed all four 8/8 in 4–6 steps, so they couldn't meet the decision rule. They were rebuilt in the `csvql` style above, which passed 6/8 in calibration. The runs of the old versions are kept, locally only, in `spike/runs/_v1/` and aren't counted.
 
 This mirrors a common real failure: the agent fixes what the visible tests show, stops, and misses the rest of the specification. The known risk is that tasks written by the person testing the method may be tuned, without meaning to, to suit it. Treat the spike as a check on whether the mechanism works, not as evidence of how often real failures can be localized.
 
@@ -77,6 +80,42 @@ The script's hard cap is set at 25M input tokens. Disk use is small, under 1 GB,
 - **Go:** at least 2 of the 4 tasks pass between 10% and 90% of the time, and at least one of the 2 resampled runs shows a clear drop to 0% between two neighbouring probed steps, and replays carry on sensibly.
 - **Adjust:** pass rates are in that range, but the drop is gradual everywhere. Then make the pass-rate curve the main output instead of a single step, raise the default rollouts, and re-plan Milestone 4.
 - **Stop and rethink:** every task is near 0% or near 100%, or replays don't carry on sensibly after the restore. The core method doesn't hold, and the design needs revisiting.
+
+## Status (paused 2026-12-17): the tasks are too easy
+
+**Where things stand.** Procedure step 1 (reruns from the start) has been done twice. Steps 2–5 (resampling, transcripts, stronger model) haven't started, because the "Go" rule needs at least 2 tasks with pass rates between 10% and 90%, and only csvql has one.
+
+All runs used Claude Haiku 5.5 on the `pro` backend, 8 fresh runs per task:
+
+| Task | v1 (~100 lines, 3–5 bugs) | v2 (250–400 lines, 16–18 bugs) | Steps per run (v2) | Input tokens per run (v2) |
+|---|---|---|---|---|
+| invoices | 8/8 | 8/8 | 5–8 | 50–86k |
+| ratelimit | 8/8 | 8/8 | 5–9 | 44–91k |
+| confload | 8/8 | 8/8 | 5–9 | 58–143k |
+| jobgraph | 8/8 | 8/8 | 5–7 | 43–74k |
+| csvql (~700 lines, 17 bugs) | n/a | **6/8** | 5–9 | 121–262k |
+
+Tokens used so far: 5.3M input (4.1M of them cache reads) of the 25M cap, plus 0.85M output. The v2 batch of 32 runs took about 2.3M input tokens and didn't approach the plan's usage limit.
+
+The two failed csvql runs, `run-172063` and `run-b4bfa9`, both missed `test_and_binds_tighter_than_or` (operator precedence). They are the only candidates so far for procedure step 2.
+
+**Why the tasks are too easy (diagnosis, not yet tested).** The v2 specifications give the bugs away. Nearly every bug corresponds to one explicit sentence in `README.md` or `docs/`, often in bold ("**at least**", "**more than**", "the **last line with a net amount**"), and several have a worked example right next to the rule. Haiku reads the documents, compares the code with them rule by rule, and fixes everything in one pass. csvql differs in two ways: it has more code, and its rules interact (precedence, NULL logic, type inference), so fixing one part doesn't make the others obvious.
+
+**A second problem: runs are short.** A step in the `pro` backend is one model call, and Haiku batches several reads or writes into one call, so runs take 5–9 steps. The plan assumed about 25 steps. With so few, "4 evenly spaced decision steps" covers almost every step, so a sharp drop between neighbouring probed steps says little about bisecting real 20–30-step runs. Changing the tasks alone may not fix this.
+
+**Recommendations, in order:**
+
+1. **Take the hints out of the specifications (cheap, try first).** In each v2 task's `README.md` and `docs/`: remove the bold, remove examples that sit next to a buggy rule (keep one overall example per document), remove "note that…" sentences, and state each rule once in plain prose, in the order a reader would meet it rather than one rule per bug. Keep everything the hidden tests check stated somewhere; the tasks must stay fair. Then run **3 calibration runs per task** (about 0.3M tokens) before spending 8.
+2. **If a task still passes 3/3, rebuild it at csvql size.** About 600–700 lines, with rules that interact, so that a fix in one module changes behaviour that another rule depends on. csvql is the only design with evidence that it works (6/8).
+3. **If tasks alone don't do it, change the agent. This is the user's call, not a default.** Options are a lower `EFFORT` for Haiku, or the `api` backend (where one step is one tool round, which may give more steps per run). Either changes what the spike measures, so record the decision here and don't mix results across agent settings or backends.
+4. **Fallback for the "Go" rule:** csvql with different `bugs.py --skip` sets could give a second task in range, but it's the same codebase, so it's weak evidence. Use it only together with at least one other task.
+
+**How to pick up:**
+
+- Every v2 task is built the same way. Edit `spike/tasks/<task>/solution/` or `bugs.py`, then rebuild the starting code with `uv run spike/tasks/<task>/bugs.py [--skip IDS]`. Edit `repo/README.md`, `repo/docs/` and `repo/tests/` directly; `bugs.py` only rewrites `repo/<package>/`.
+- After any change, run `uv run spike/bugcheck.py spike/tasks/<task>`, which checks that the solution passes and that each bug alone is caught, by the visible tests exactly for those labelled "visible". Then run `uv run spike/spike.py verify-tasks`.
+- Before calibrating a changed task, move its old runs aside (e.g. to `spike/runs/_v2/<task>/`), so `report` counts only the current version. v1 runs are already in `spike/runs/_v1/`.
+- Runs: `uv run spike/spike.py runs --task <task> --n 3 --backend pro`. Results: `uv run spike/spike.py report`.
 
 ## Results
 

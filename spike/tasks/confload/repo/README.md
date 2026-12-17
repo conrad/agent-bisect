@@ -1,46 +1,49 @@
 # confload
 
-Loads INI-style config files with includes and interpolation.
+Loads INI-style config files with includes, section inheritance and interpolation, and
+reads typed values from the result.
 
-## File format
+```python
+from confload import get_bool, get_int, get_list, load
 
+cfg = load("app.conf", env={"HOME": "/home/me"})
+cfg["db"]["host"]                      # every value is a str
+get_int(cfg, "db.port")                # 5432
+get_bool(cfg, "app.debug", False)      # default when the key is missing
+get_list(cfg, "app.admins")            # ['ann', 'bob']
 ```
-# comments start with '#'; blank lines are ignored
-top = value            # keys before any section go in the "default" section
-[db]
-host = localhost
-url = postgres://${db.host}/app
-@include common.conf
-```
 
-- `[name]` starts a section. `key = value` sets a key; whitespace around the key and
-  value is stripped. Inline `#` is *not* a comment; it's part of the value.
-- `@include <path>` loads another file at that point. A relative path is resolved
-  relative to the directory of the file containing the `@include`, not the current
-  working directory. Including a file that is already being loaded (directly or
-  indirectly) raises `ConfigError`.
-- A line that is none of the above raises `ConfigError`.
+The specification is this file plus two documents, all equally binding:
 
-## Merging
+- [`docs/format.md`](docs/format.md): the file syntax, includes, how files are merged,
+  `@unset`, and section inheritance.
+- [`docs/interpolation.md`](docs/interpolation.md): `${...}` references.
 
-Entries are applied in file order, with included files expanded in place. A later
-assignment to the same `section.key` replaces an earlier one, so keys set after an
-`@include` override the included values, and included values override keys set before
-the `@include`. After an include, the current section is again whatever it was before
-the `@include` line.
+## Loading
 
-## Interpolation
+`load(path, env=None) -> dict[str, dict[str, str]]` returns the final config as
+`{section: {key: value}}`, after includes, merging, inheritance and interpolation, in
+that order. `env` is the mapping used for `${env:...}` references (an empty mapping if
+`None`; the process environment is never read). Every section that was declared or had
+a key set appears in the result, even if it ends up empty.
 
-Interpolation happens **once, after all files are merged**, so references always see
-final values (an included file may refer to keys that the including file sets).
+Every problem with the files (syntax, missing files, cycles, bad references) raises
+`confload.ConfigError`. No other exception type may escape `load`.
 
-- `${section.key}` is replaced by that key's final (interpolated) value.
-- `${env:NAME}` is replaced by `env[NAME]` from the `env` mapping passed to `load`.
-- `$$` is a literal `$` and is never treated as the start of a reference.
-- A reference to a missing key or env var raises `ConfigError`, and so does a
-  reference cycle (for example `a = ${s.b}`, `b = ${s.a}`).
+## Reading values
 
-## API
+Each getter takes the config returned by `load`, a **path** naming a key, and an
+optional `default`. The path is `section.key`. Section names may contain dots and keys
+may not, so the key is whatever follows the **last** dot: `db.replica.host` is key
+`host` in section `db.replica`. If the key is missing, the getter returns `default` if
+one was given and raises `ConfigError` if not. The default is returned as is, without
+conversion.
 
-`load(path, env=None) -> dict[str, dict[str, str]]` returns the merged, interpolated
-config as `{section: {key: value}}`. `ConfigError` is in `confload.errors`.
+- `get(cfg, path, default)` returns the string.
+- `get_bool(cfg, path, default)`: `true`, `yes`, `on` and `1` are `True`; `false`, `no`,
+  `off` and `0` are `False`. Case doesn't matter (`TRUE`, `Yes`), and surrounding
+  whitespace is ignored. Anything else raises `ConfigError`.
+- `get_int(cfg, path, default)` converts with Python's `int()` after stripping
+  whitespace. A value `int()` can't convert raises `ConfigError`.
+- `get_list(cfg, path, default)` splits the value on commas, strips whitespace from
+  each item, and drops empty items: `" a, ,b,"` is `["a", "b"]`.

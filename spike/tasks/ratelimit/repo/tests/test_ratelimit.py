@@ -1,4 +1,4 @@
-from ratelimit import FakeClock, KeyedLimiter, TokenBucket
+from ratelimit import FakeClock, FixedWindow, KeyedLimiter, SlidingLog, TokenBucket
 
 
 def test_acquire_until_empty():
@@ -23,8 +23,25 @@ def test_checking_does_not_double_count_time():
     assert b.available() == 2
 
 
+def test_fixed_window_resets():
+    clock = FakeClock()
+    w = FixedWindow(2, 10, clock)
+    assert [w.try_acquire() for _ in range(3)] == [True, True, False]
+    clock.advance(10)
+    assert w.try_acquire()
+
+
+def test_sliding_log_counts_units():
+    clock = FakeClock()
+    log = SlidingLog(5, 10, clock)
+    assert log.try_acquire(3)
+    assert not log.try_acquire(3)
+    assert log.remaining() == 2
+
+
 def test_keys_are_independent():
-    limiter = KeyedLimiter(1, 0, FakeClock())
+    clock = FakeClock()
+    limiter = KeyedLimiter(lambda: TokenBucket(1, 0, clock), clock)
     assert limiter.allow("a")
     assert not limiter.allow("a")
     assert limiter.allow("b")

@@ -1,6 +1,6 @@
 import pytest
 
-from confload import ConfigError, load
+from confload import ConfigError, get_int, load
 
 
 def write(path, text):
@@ -24,7 +24,23 @@ def test_override_after_include_is_seen_by_references(tmp_path):
     assert load(main)["db"] == {"host": "prod", "url": "postgres://prod/app"}
 
 
+def test_continuation_lines(tmp_path):
+    f = write(tmp_path / "a.conf", "[a]\nmsg = hello\n    big\n\tworld\nnext = 1\n")
+    assert load(f)["a"] == {"msg": "hello big world", "next": "1"}
+
+
+def test_single_quoted_is_literal(tmp_path):
+    f = write(tmp_path / "a.conf", "[a]\npattern = '${not.interpolated}'\n")
+    assert load(f)["a"]["pattern"] == "${not.interpolated}"
+
+
 def test_missing_reference(tmp_path):
     f = write(tmp_path / "a.conf", "[a]\nx = ${a.nope}\n")
     with pytest.raises(ConfigError):
         load(f)
+
+
+def test_get_int(tmp_path):
+    f = write(tmp_path / "a.conf", "[db]\nport = 5432\n")
+    assert get_int(load(f), "db.port") == 5432
+    assert get_int(load(f), "db.timeout", 30) == 30

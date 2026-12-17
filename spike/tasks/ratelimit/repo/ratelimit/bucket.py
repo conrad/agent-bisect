@@ -1,31 +1,52 @@
+import math
 from collections.abc import Callable
 
 
 class TokenBucket:
-    def __init__(self, capacity: float, refill_per_sec: float, clock: Callable[[], float]) -> None:
+    """See docs/limiters.md, "TokenBucket"."""
+
+    def __init__(self, capacity: float, refill_per_sec: float, clock: Callable[[], float],
+                 initial: float | None = None) -> None:
         if capacity <= 0:
             raise ValueError("capacity must be > 0")
         if refill_per_sec < 0:
             raise ValueError("refill_per_sec must be >= 0")
+        if initial is None:
+            initial = capacity
+        if initial < 0:
+            raise ValueError("initial must be between 0 and capacity")
         self.capacity = capacity
         self.refill_per_sec = refill_per_sec
         self.clock = clock
-        self.tokens = float(capacity)
+        self.tokens = float(initial)
         self.last_refill = clock()
 
     def _refill(self) -> None:
         now = self.clock()
-        elapsed = now - self.last_refill
-        self.tokens = self.tokens + elapsed * self.refill_per_sec
+        self.tokens = self.tokens + (now - self.last_refill) * self.refill_per_sec
+
+    def _check(self, n: float) -> None:
+        if n < 0:
+            raise ValueError("n must be > 0")
+
+    def can_acquire(self, n: float = 1) -> bool:
+        self._check(n)
+        self._refill()
+        return self.tokens >= n
 
     def try_acquire(self, n: float = 1) -> bool:
-        self._refill()
-        if self.tokens >= n:
-            self.tokens -= n
-            self.last_refill = self.clock()
-            return True
-        return False
+        if not self.can_acquire(n):
+            return False
+        self.tokens -= n
+        return True
 
     def available(self) -> float:
         self._refill()
         return self.tokens
+
+    def retry_after(self, n: float = 1) -> float:
+        self._check(n)
+        self._refill()
+        if self.tokens >= n:
+            return 0.0
+        return n / self.refill_per_sec

@@ -1,30 +1,45 @@
 # ratelimit
 
-Token-bucket rate limiting, per key.
+Rate limiters (token bucket, fixed window, sliding log), a way to combine them, and a
+per-key limiter that keeps one limiter for each key.
 
-## Specification
+```python
+from ratelimit import Composite, FakeClock, KeyedLimiter, SlidingLog, TokenBucket
 
-### `TokenBucket(capacity, refill_per_sec, clock)`
+clock = FakeClock()
+per_user = KeyedLimiter(
+    lambda: Composite(TokenBucket(10, 1, clock), SlidingLog(100, 3600, clock)),
+    clock, idle_timeout=600, max_keys=10_000,
+)
+per_user.allow("alice")  # True or False
+```
 
-- `capacity` must be > 0 and `refill_per_sec` must be >= 0, otherwise `ValueError`.
-- A new bucket starts full (`capacity` tokens).
-- Tokens refill continuously at `refill_per_sec` tokens per second of clock time.
-  The bucket never holds more than `capacity` tokens. Time is never counted twice:
-  checking the bucket (with `available()` or a failed `try_acquire`) must not change
-  how many tokens it will have later.
-- `try_acquire(n=1)` takes `n` tokens and returns `True` if at least `n` are
-  available, otherwise takes nothing and returns `False`. Asking for more than
-  `capacity` tokens raises `ValueError`, because it could never succeed.
-- `available()` returns the current number of tokens (a float).
+The specification is this file plus two documents, all equally binding:
 
-### `KeyedLimiter(capacity, refill_per_sec, clock, idle_timeout=60.0)`
+- [`docs/limiters.md`](docs/limiters.md): `TokenBucket`, `FixedWindow`, `SlidingLog`
+  and `Composite`.
+- [`docs/keyed.md`](docs/keyed.md): `KeyedLimiter`.
 
-- Keeps one `TokenBucket` per key, created on first use.
-- `allow(key, n=1)` calls `try_acquire(n)` on that key's bucket.
-- A key's bucket is discarded once the key has gone **unused** (no `allow` call) for
-  more than `idle_timeout` seconds. Using a key keeps its bucket alive.
-- `active_keys()` returns the sorted list of keys whose buckets have not been
-  discarded.
+## Common rules
 
-`clock` is any zero-argument callable returning seconds as a float.
-`ratelimit.clock.FakeClock` is provided for tests.
+Every limiter (`TokenBucket`, `FixedWindow`, `SlidingLog`, `Composite`) has these
+methods. `n` is the number of units a request needs.
+
+- `can_acquire(n=1) -> bool`: whether `try_acquire(n)` would succeed right now. It
+  changes nothing.
+- `try_acquire(n=1) -> bool`: if the request fits, consume `n` units and return `True`;
+  otherwise consume nothing and return `False`.
+- `retry_after(n=1) -> float`: how many seconds from now until `try_acquire(n)` would
+  succeed, assuming nothing else is acquired in the meantime. `0.0` if it would succeed
+  now, and `math.inf` if it never will. It changes nothing.
+
+All three raise `ValueError` when `n <= 0`, or when `n` is larger than the limiter
+could ever allow at once (a bucket's capacity, a window's limit). Such a request is an
+error, not a denial: it must raise, not return `False`.
+
+Looking at a limiter never changes its future behaviour: calling `can_acquire`,
+`retry_after`, `available` or `remaining` any number of times, at any times, must not
+change what later calls return.
+
+`clock` is always a zero-argument callable that returns the current time in seconds,
+as a float. `ratelimit.FakeClock` is provided for tests.

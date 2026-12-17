@@ -12,3 +12,8 @@ def rate_for(category: str) -> Decimal:
         return RATES[category]
     except KeyError:
         raise ValueError(f"unknown tax category: {category}") from None
+
+
+def shipping_rate(categories: list[str]) -> Decimal:
+    """Shipping is taxed at the highest rate among the invoice's lines (0 with no lines)."""
+    return rate_for("standard")
