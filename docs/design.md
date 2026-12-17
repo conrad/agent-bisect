@@ -1,0 +1,77 @@
+# Design notes: v1 scope
+
+This note records how v1 differs from the original [spec](spec.md), why, and what's been postponed. [workflow.md](workflow.md) describes how the tool is used. [plan.md](plan.md) is the build order.
+
+## The question v1 answers
+
+> In this failed run, at which step did the run become unrecoverable, and what did the agent do there that the successful alternatives didn't?
+
+v1 answers it by experiment:
+1. Save the workspace and the conversation at every step.
+2. Replay from step *k* several times.
+3. Check each replay with the task's oracle.
+4. Binary-search over *k* for the point where the pass rate drops to zero.
+
+## Kept from the spec
+
+- Workspace snapshots at each step as git trees, plus a content-addressed blob store for conversations and payloads.
+- Replaying from step *k* by restoring the saved workspace and conversation, then changing one thing (an **intervention**).
+- Binary search over steps.
+- A deterministic oracle that returns pass/fail plus the failing artifacts.
+- Exporting a golden fixture so the failure becomes a regression test.
+- The SQLite schema, with the changes listed under step 1 of the plan.
+
+## Changes from the spec, and why
+
+1. **The bisection method depends on how reproducible the failure is.** The tool first reruns the task from step 0 K times:
+   - ~100% pass: the failure doesn't reproduce. Stop.
+   - Between 0% and 100%: bisect by resampling with the **same** model.
+   - 0%: bisect with a **stronger** model, and report that the answer means "the last step a stronger model could recover from".
+
+   *Why:* the spec always bisects with a stronger model. A stronger model can repair earlier damage, so the search mixes up where the fault is with how capable the model is. Holding the model constant finds where *this* agent's run went wrong. The stronger model is needed only when the same model never succeeds.
+2. **The explanation is a diff, not a category tag.** At the critical step, the tool shows the original action next to the actions of the rollouts that passed. *Why:* the difference is observed directly, costs nothing extra, and is concrete. The spec's operators and tags don't map one-to-one (two tags have no operator; `do_policy` has no tag), and with a few rollouts, classifying by which operator rescued the run is weak evidence.
+3. **The context ablation runs only at the critical step.** `do_context` is the one spec operator kept beyond resample and policy. It runs only at the critical step, to separate "the context threw it off" from "the agent reasoned badly". *Why:* it's the most useful diagnostic, and at one step it costs only a few rollouts.
+4. **No pruning of steps by file dependencies.** *Why:* every step of an LLM agent sees the whole conversation, so a step with no file overlap can still have caused the failure through the context. Pruning by file reads and writes can discard the real cause. It also saves only about 2–3 probes, because binary search is already logarithmic.
+5. **Realistic replay budgets.** One rollout of a long coding run can use over a million tokens. Defaults are sized accordingly. Prompt caching, parallel rollouts and capped replay length are part of v1.
+6. **A built-in harness only.** *Why:* replay needs control of the model loop (restoring the conversation, swapping the model). An arbitrary `--agent-cmd` can't be resumed partway through. The replay core is built behind an interface so adapters for other frameworks can be added later.
+7. **A cheap `triage` command.** It reruns from step 0 to report the pass rate and nothing else. It can run on every failure. Full localization runs only on the failures someone picks.
+8. **A `check` command for fixes.** It replays a new agent version from a golden fixture. This closes the loop: localize, fix, then verify at the step that failed.
+
+## Implementation decisions
+
+| Topic | Decision |
+|---|---|
+| Snapshot storage | A dedicated `GIT_DIR` at `.agent-bisect/git` with `GIT_WORK_TREE` set to the workspace. A shadow `GIT_INDEX_FILE` alone would still write objects into the user's `.git`. |
+| File timestamps | Not restored, because git trees don't store them. Contents, paths and the executable bit are restored exactly. |
+| `post_state_sha` on steps that don't change files | Copied from the previous step. |
+| Determinism in tests | Tests run against a scripted or simulated model only. Real-model pass rates come from rollouts. |
+| Noisy probes | A step counts as recoverable if any of its K rollouts passes. After the search converges, re-probe the step before the critical one and the critical step with more rollouts. If the drop isn't clean, report the curve rather than one step. |
+| Which steps can be the critical step | Only steps where the model chose an action. Steps that only executed a tool can't be resampled on their own. |
+| What `do_context` prunes | v1 rule: keep the system prompt, the task and the last N turns, and replace older tool outputs with a short stub. A smarter selection is postponed. |
+| Model provider | Anthropic first, behind a provider-neutral `ModelClient`. |
+| Language and tooling | Python 3.14 (mise), uv, pytest, ruff, pyright. Not yet confirmed. |
+
+## What v1 gives up
+
+- **One unified design** of five operators feeding a root-cause taxonomy. v1 is more pragmatic and less tidy.
+- **The spec's seven target metrics.** v1 measures three:
+  - top-1 accuracy,
+  - average distance between the found step and the true one,
+  - rollouts needed per localization.
+- **Attribution for failures with several causes.** A gradual decline in the pass-rate curve shows that several steps contributed, but v1 doesn't split the blame among them.
+- **Failures that depend on the environment** (network, clock, external services, packages installed outside the workspace). They come back as "can't reproduce".
+
+## Postponed, in the order to add them back
+
+Everything below uses the v1 replay core and its intervention interface, so none of it needs a redesign.
+
+1. **Manual interventions:**
+   - `do_observation`: replay with a hand-cleaned tool output, to test a tool-format fix.
+   - `do_action`: replay with a hand-written action, to test a hypothesis.
+2. **Ranking candidate steps with an LLM before bisecting.** An LLM reads only the steps around the drop and proposes likely culprits, and a few replays confirm. This is cheaper than a full bisection when its guesses are good.
+3. **Root-cause tags.** An LLM labels each localization's diff, so results can be summed up across many failures.
+4. **OTel span export**, for observability tools.
+5. **Adapters for external agent frameworks.**
+6. **Database snapshots**, for agents that modify a database.
+7. **Shapley attribution for failures with several causes**, under a token budget.
+8. **The full metrics suite and the 50-trajectory benchmark** from spec §5.
