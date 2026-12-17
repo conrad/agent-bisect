@@ -1,5 +1,7 @@
 # Feasibility spike
 
+**Budget approved: 25M input-token hard cap.**
+
 A throwaway experiment, run before Step 0, to test whether the core assumptions in [design.md](design.md) hold for real agents. If they don't, we change the design before building on it.
 
 ## Questions
@@ -21,16 +23,28 @@ A throwaway experiment, run before Step 0, to test whether the core assumptions 
   - The stronger model for question 5 is Claude Sonnet 5.5 (`claude-sonnet-5-5`).
   - Both are checked against the Anthropic docs before the script is written.
 - **Safety cap:** the script tracks tokens and stops at a hard total budget.
+- **Test sandbox:** `run_tests` and the oracle execute code the model wrote, so pytest runs under `sandbox-exec`:
+  - writes only inside the workspace and a private temp directory,
+  - no network,
+  - no reads of `~/.ssh`, `~/.aws`, `~/.config` and similar,
+  - a minimal environment with no API keys.
+
+  `spike.py sandbox-check` checks these.
+- **No model fallbacks:** server-side refusal fallbacks are deliberately left off, because a fallback to another model would mix two models' behaviour in the measurements. A refusal ends the run and is recorded as such.
 
 ## Tasks
 
 The spike needs 4 tasks. Each is a small Python repo with a test-verified fix, hard enough that the agent sometimes fails.
 
-**Option A: your own tasks (preferred).** Real tasks your agents actually struggled with give the most realistic answer.
+**Chosen: tasks written for the spike** (option B; the user chose it over supplying real tasks). They're in `spike/tasks/`: `invoices`, `ratelimit`, `confload` and `jobgraph`. Each is a small multi-file Python library with a README specification and several bugs. Each task has:
 
-**Option B: tasks I write.** These would be 4 small multi-file Python repos (200–500 lines each), each with a bug whose fix needs changes in more than one place, with pytest as the oracle. They're quick to set up, but they risk being tuned, without meaning to, to suit the method.
+- **`repo/`**: the starting state the agent sees. Its `tests/` cover only one or two of the bugs.
+- **`hidden/`**: tests for the rest of the specification. The agent never sees them. The oracle runs pristine copies of the visible tests plus the hidden tests on a copy of the final workspace.
+- **`solution/`**: a reference fix. `spike.py verify-tasks` checks that the oracle fails at the start and passes with the solution.
 
-**Not recommended:** SWE-bench tasks. Each one needs its own environment build, which means several GB of disk and a lot of setup for a throwaway experiment.
+This mirrors a common real failure: the agent fixes what the visible tests show, stops, and misses the rest of the specification. The known risk is that tasks written by the person testing the method may be tuned, without meaning to, to suit it. Treat the spike as a check on whether the mechanism works, not as evidence of how often real failures can be localized.
+
+Options not taken: real tasks from your own agents (most realistic, but none were available), and SWE-bench tasks (each needs its own environment build, several GB of disk).
 
 ## Procedure
 
