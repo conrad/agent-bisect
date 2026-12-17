@@ -306,9 +306,10 @@ def cmd_sandbox_check(_: argparse.Namespace) -> None:
 STOPPING = ("budget_stopped", "rate_limited")  # these end a batch; such runs aren't counted
 
 
-def _batch(n: int, parallel: int, one) -> None:
-    """Run n jobs; once one is stopped by the budget or a rate limit, start no more."""
-    stop = threading.Event()
+def _batch(n: int, parallel: int, one, stop: threading.Event | None = None) -> None:
+    """Run n jobs; once one is stopped by the budget or a rate limit, or `stop` is set (the pro
+    backend sets it when a usage window gets close), start no more. Exits 3 if stopped early."""
+    stop = stop or threading.Event()
 
     def job(_: int) -> dict | None:
         if stop.is_set():
@@ -322,14 +323,16 @@ def _batch(n: int, parallel: int, one) -> None:
             if r is not None:
                 print(json.dumps(r), flush=True)
     if stop.is_set():
-        print("Stopped early (budget or rate limit). Rerun later for the remaining runs.")
+        print("Stopped early (budget, rate limit or usage nearly used). Rerun later for the rest.")
+        sys.exit(3)
 
 
 def cmd_runs(a: argparse.Namespace) -> None:
     if a.backend == "pro":
         import pro
         pro.ensure_no_api_key()
-        _batch(a.n, a.parallel, lambda: pro.fresh_run(a.task, a.model))
+        pro.STOP_AT = a.stop_at
+        _batch(a.n, a.parallel, lambda: pro.fresh_run(a.task, a.model), pro.SOFT_STOP)
     else:
         import anthropic
         client = anthropic.Anthropic()
@@ -341,7 +344,8 @@ def cmd_replay(a: argparse.Namespace) -> None:
     if json.loads((run / "result.json").read_text()).get("backend", "api") == "pro":
         import pro
         pro.ensure_no_api_key()
-        _batch(a.n, a.parallel, lambda: pro.replay(run, a.step, a.model))
+        pro.STOP_AT = a.stop_at
+        _batch(a.n, a.parallel, lambda: pro.replay(run, a.step, a.model), pro.SOFT_STOP)
     else:
         import anthropic
         client = anthropic.Anthropic()
@@ -385,6 +389,8 @@ def main() -> None:
     p.add_argument("--n", type=int, default=8)
     p.add_argument("--model", default=AGENT_MODEL)
     p.add_argument("--parallel", type=int, default=4)
+    p.add_argument("--stop-at", type=float, default=0.75,
+                   help="pro backend: start no new runs once a usage window is this full (0-1)")
     p.add_argument("--backend", choices=["api", "pro"], default="api",
                    help="api: ANTHROPIC_API_KEY, billed per token. pro: the Claude Code login (Pro/Max plan).")
     p.set_defaults(fn=cmd_runs)
@@ -394,6 +400,8 @@ def main() -> None:
     p.add_argument("--n", type=int, default=4)
     p.add_argument("--model", default=AGENT_MODEL)
     p.add_argument("--parallel", type=int, default=4)
+    p.add_argument("--stop-at", type=float, default=0.75,
+                   help="pro backend: start no new runs once a usage window is this full (0-1)")
     p.set_defaults(fn=cmd_replay)
     sub.add_parser("report").set_defaults(fn=cmd_report)
     a = ap.parse_args()

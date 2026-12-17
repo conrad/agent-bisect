@@ -16,6 +16,8 @@ import asyncio
 import json
 import os
 import shutil
+import threading
+import time
 from pathlib import Path
 from typing import Any
 
@@ -37,6 +39,11 @@ import spike as S
 
 SERVER = "spike"
 REPLAY_NUDGE = "Continue."
+
+# Soft stop: once Claude Code reports a usage window (5-hour or weekly) at STOP_AT or more,
+# or warns that one is close, the batch lets running runs finish but starts no new ones.
+STOP_AT = 0.75
+SOFT_STOP = threading.Event()
 
 
 def _tool_names() -> list[str]:
@@ -161,9 +168,17 @@ async def _agent(task: str, workspace: Path, out: Path, model: str, first_step: 
                         if type(b).__name__ == "ToolResultBlock":
                             text = b.content if isinstance(b.content, str) else json.dumps(b.content)
                             log.write(f"[{step}]   -> {text[:160]!r}\n")
-                elif isinstance(m, RateLimitEvent) and m.rate_limit_info.status == "rejected":
-                    status = "rate_limited"
-                    log.write(f"RATE LIMITED: resets at {m.rate_limit_info.resets_at}\n")
+                elif isinstance(m, RateLimitEvent):
+                    rl = m.rate_limit_info
+                    note = (f"usage {rl.rate_limit_type}: {rl.status}, utilization {rl.utilization}, "
+                            f"resets at {rl.resets_at}")
+                    log.write(f"[{step}] {note}\n")
+                    with open(S.RUNS / "usage_events.log", "a") as f:
+                        f.write(f"{time.strftime('%H:%M:%S')} {out.relative_to(S.RUNS)} {note}\n")
+                    if rl.status == "rejected":
+                        status = "rate_limited"
+                    if rl.status != "allowed" or (rl.utilization or 0) >= STOP_AT:
+                        SOFT_STOP.set()
                 elif isinstance(m, ResultMessage):
                     session_id = m.session_id
                     settle()
