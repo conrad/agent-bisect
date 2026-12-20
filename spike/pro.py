@@ -111,7 +111,7 @@ async def _agent(task: str, workspace: Path, out: Path, model: str, first_step: 
                                         "Make this call again in your next response if you still need it."}}
 
     opts = ClaudeAgentOptions(
-        model=model, effort=S.EFFORT[model], system_prompt=S.SYSTEM,
+        model=model, effort=S.EFFORT.get(model), system_prompt=S.SYSTEM,
         tools=[], mcp_servers={SERVER: _server(workspace)}, strict_mcp_config=True,
         allowed_tools=_tool_names(), permission_mode="dontAsk",
         setting_sources=[], skills=[], cwd=str(S.CC_CWD),
@@ -125,7 +125,7 @@ async def _agent(task: str, workspace: Path, out: Path, model: str, first_step: 
     if resume:
         opts.resume, opts.resume_session_at, opts.fork_session = (
             resume["session_id"], resume["resume_at"], True)
-    prompt = REPLAY_NUDGE if resume else S.PROMPT
+    prompt = REPLAY_NUDGE if resume else S.prompt_for(task)
 
     tokens = {"input": 0, "output": 0, "cache_read": 0}
     status, step, session_id = "done", first_step - 1, None
@@ -222,7 +222,7 @@ async def _agent(task: str, workspace: Path, out: Path, model: str, first_step: 
 
     passed, oracle_out = S.oracle(task, workspace)
     (out / "oracle.txt").write_text(oracle_out)
-    result = {"task": task, "model": model, "backend": "pro", "serial_tools": S.SERIAL_TOOLS, "effort": S.EFFORT[model], "status": status, "passed": passed,
+    result = {"task": task, "model": model, "backend": "pro", "serial_tools": S.SERIAL_TOOLS, "effort": S.EFFORT.get(model), "status": status, "passed": passed,
               "first_step": first_step, "last_step": step, "tokens": tokens,
               "session_id": session_id}
     (out / "result.json").write_text(json.dumps(result, indent=1))

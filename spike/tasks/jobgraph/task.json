@@ -1,1 +1,1 @@
-{"name": "jobgraph", "visible_tests": "tests"}
+{"name": "jobgraph", "visible_tests": "tests", "built_with_skip": ["J16"]}

@@ -17,6 +17,7 @@ def topo_order(graph: JobGraph) -> list[str]:
                 deps.discard(name)
                 if not deps:
                     ready.append(other)
+        ready.sort()
     if waiting:
         raise CycleError(f"cycle among: {', '.join(sorted(waiting))}")
     return order

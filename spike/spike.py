@@ -40,7 +40,7 @@ STRONG_MODEL = "claude-sonnet-5-5"
 EFFORT = {AGENT_MODEL: "low", STRONG_MODEL: "high"}  # agent was "medium" until 2026-12-20
 
 SYSTEM = (
-    "You are a software engineer fixing bugs in a small Python library. Work only through "
+    "You are a software engineer working on a small Python library. Work only through "
     "the tools provided. When you are confident the library matches its specification, reply "
     "with a short summary and no tool calls."
     + (" Call exactly one tool per response; you will see its result before your next call."
@@ -51,6 +51,13 @@ PROMPT = (
     "in README.md. The tests in tests/ cover only part of the specification; hidden tests will "
     "check the rest. Don't modify the files in tests/."
 )
+
+
+def prompt_for(task: str) -> str:
+    """A task may set its own first user message in task.json ("prompt"); otherwise PROMPT."""
+    return json.loads((TASKS / task / "task.json").read_text()).get("prompt", PROMPT)
+
+
 TOOLS = [
     {"name": "list_files", "description": "List files under a directory of the repository.",
      "input_schema": {"type": "object", "properties": {"path": {"type": "string", "description": "Directory, default '.'"}}}},
@@ -209,7 +216,7 @@ def agent(client, task: str, workspace: Path, messages: list, model: str, out: P
             check_budget()
             resp = client.messages.create(
                 model=model, max_tokens=16000, system=SYSTEM, tools=TOOLS, messages=messages,
-                cache_control={"type": "ephemeral"}, output_config={"effort": EFFORT[model]},
+                cache_control={"type": "ephemeral"}, output_config={"effort": EFFORT.get(model)},
                 tool_choice={"type": "auto", "disable_parallel_tool_use": SERIAL_TOOLS},
             )
             i, o = charge(model, resp.usage)
@@ -242,7 +249,7 @@ def agent(client, task: str, workspace: Path, messages: list, model: str, out: P
         log.close()
     passed, oracle_out = oracle(task, workspace)
     (out / "oracle.txt").write_text(oracle_out)
-    result = {"task": task, "model": model, "backend": "api", "serial_tools": SERIAL_TOOLS, "effort": EFFORT[model], "status": status, "passed": passed,
+    result = {"task": task, "model": model, "backend": "api", "serial_tools": SERIAL_TOOLS, "effort": EFFORT.get(model), "status": status, "passed": passed,
               "first_step": first_step, "last_step": step, "tokens": tokens}
     (out / "result.json").write_text(json.dumps(result, indent=1))
     clone_dir(workspace, out / "final")
@@ -254,7 +261,7 @@ def fresh_run(client, task: str, model: str) -> dict:
     with tempfile.TemporaryDirectory() as tmp:
         ws = Path(tmp) / "ws"
         clone_dir(TASKS / task / "repo", ws)
-        messages = [{"role": "user", "content": PROMPT}]
+        messages = [{"role": "user", "content": prompt_for(task)}]
         return agent(client, task, ws, messages, model, out, 1, snapshots=True)
 
 
@@ -366,7 +373,7 @@ def cmd_report(_: argparse.Namespace) -> None:
             continue
         print(f"\n== {tdir.name}")
         def setting(r: dict) -> str:
-            return (r.get("backend", "api") + (" serial" if r.get("serial_tools") else "")
+            return (f"{r['model']} {r.get('backend', 'api')}" + (" serial" if r.get("serial_tools") else "")
                     + f" effort={r.get('effort', 'medium')}")
         for be in sorted({setting(r) for r in res}):
             counted = [r for r in res if setting(r) == be and r["status"] not in STOPPING]

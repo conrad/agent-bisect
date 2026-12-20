@@ -37,5 +37,5 @@ class KeyedLimiter:
     def _evict_idle(self) -> None:
         now = self.clock()
         for key in list(self._limiters):
-            if now - self._last_used[key] >= self.idle_timeout:
+            if now - self._last_used[key] > self.idle_timeout:
                 self._drop(key)

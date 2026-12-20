@@ -29,9 +29,9 @@ class FixedWindow(_Windowed):
         self._used = 0
 
     def _roll(self) -> None:
-        now = self.clock()
-        if self._index is None or now - self._index >= self.window:
-            self._index = now
+        index = math.floor(self.clock() / self.window)
+        if index != self._index:
+            self._index = index
             self._used = 0
 
     def can_acquire(self, n: int = 1) -> bool:
@@ -53,7 +53,7 @@ class FixedWindow(_Windowed):
         if self.can_acquire(n):
             return 0.0
         assert self._index is not None
-        return float(self.window)
+        return (self._index + 1) * self.window - self.clock()
 
 
 class SlidingLog(_Windowed):

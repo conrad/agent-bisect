@@ -1,1 +1,1 @@
-{"name": "ratelimit", "visible_tests": "tests"}
+{"name": "ratelimit", "visible_tests": "tests", "built_with_skip": ["R8", "R9", "R17"]}

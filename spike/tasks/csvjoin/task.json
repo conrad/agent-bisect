@@ -1,0 +1,2 @@
+{"name": "csvjoin", "visible_tests": "tests",
+ "prompt": "This library implements the SQL subset in README.md and docs/, except for joins, table aliases, qualified column names and HAVING, which are specified but not implemented yet (docs/joins.md). Implement them so that the library behaves exactly as specified. Everything that already works must keep working. The tests in tests/ cover only part of the specification; hidden tests will check the rest. Don't modify the files in tests/."}
