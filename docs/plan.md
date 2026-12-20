@@ -51,12 +51,17 @@ These must always hold. Each is tested from the step that introduces the code it
 
 ## Step S: Feasibility spike (before Step 0)
 
+- [ ] S: Feasibility spike
+
 A throwaway experiment that tests the core assumptions before anything is built. The details are in [spike.md](spike.md).
 *Done when:*
 - `docs/spike.md` has results for its questions and a go / adjust / stop recommendation.
 - You have reviewed the recommendation.
 
 ## Milestone 0: Skeleton
+
+- [ ] 0: Project scaffold
+- [ ] 1: Interfaces, schemas and shared test fixtures
 
 0. **Project scaffold.**
    - Set up `uv init` with the package `agent_bisect` and a `mise.toml` pinning Python 3.14.
@@ -80,6 +85,11 @@ A throwaway experiment that tests the core assumptions before anything is built.
    - The sample task's oracle fails on the starting state and passes on a known fix.
 
 ## Milestone 1: Storage and snapshots
+
+- [ ] 2: SQLite schema and migrations
+- [ ] 3: Content-addressed blob store
+- [ ] 4: Tree snapshotter
+- [ ] 5: Tree mounter
 
 2. **SQLite schema and migrations.** Use the spec §3 DDL with these changes:
    - `runs` gets `parent_run_id` and `replay_from_step`, so replays are runs too.
@@ -124,6 +134,15 @@ A throwaway experiment that tests the core assumptions before anything is built.
    - **Milestone 1 acceptance:** make 10 mutations, snapshotting after each. Restore step 4 and check that contents, paths and executable bits match step 4 byte for byte.
 
 ## Milestone 2: Harness and recording (`run`, `list`)
+
+- [ ] 6: Repository layer
+- [ ] 7: Test models
+- [ ] 8: File tools
+- [ ] 9: Command sandbox and the `bash` tool
+- [ ] 10: Agent loop
+- [ ] 11: Oracle runner
+- [ ] 12: `run` and `list` commands
+- [ ] 13: Anthropic adapter
 
 6. **Repository layer.** Add the DB helpers for `Run` and `Step`. All SQL lives in one module.
    *Done when:*
@@ -178,6 +197,11 @@ A throwaway experiment that tests the core assumptions before anything is built.
 
 ## Milestone 3: Replay core (`triage`, `gc`)
 
+- [ ] 14: Replay from step k
+- [ ] 15: `triage` command
+- [ ] 16: Interventions
+- [ ] 17: `gc` command and disk reporting
+
 14. **Replay from step *k*.**
     - Mount the workspace state from before step *k*, and restore the conversation from the blob store.
     - Resume the loop as a child run linked to a `replay_experiments` row.
@@ -208,6 +232,10 @@ A throwaway experiment that tests the core assumptions before anything is built.
     - `--dry-run` deletes nothing and reports what would be deleted.
 
 ## Milestone 4: Localization (`localize`, `show`)
+
+- [ ] 18: Bisection
+- [ ] 19: Explanation
+- [ ] 20: `localize` and `show` commands
 
 18. **Bisection.**
     - Pick the method from the triage result, using the table in design.md.
@@ -248,6 +276,11 @@ A throwaway experiment that tests the core assumptions before anything is built.
     - **Checkpoint B (*manual, `real_model`*, budget confirmed first):** localize 2–3 real failures. A person reads each reported critical step and its diff, and judges whether the answer is right, ambiguous, or wrong. The verdicts go in `docs/checkpoints.md`. A wrong answer becomes a bug or a design question before Milestone 5.
 
 ## Milestone 5: Fixtures and evaluation (`export-golden`, `check`)
+
+- [ ] 21: `export-golden`
+- [ ] 22: `check`
+- [ ] 23: Fault-injection generator
+- [ ] 24: Evaluation
 
 21. **`export-golden`.** Write a JSONL fixture containing the task, the state before *k\**, the conversation, the bad action and the passing alternatives.
     *Done when:*
