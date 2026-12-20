@@ -284,6 +284,7 @@ def fresh_run(task: str, model: str) -> dict:
 def replay(run_dir: Path, step: int, model: str) -> dict:
     import tempfile
     import uuid
+    run_dir = Path(run_dir).resolve()
     task = json.loads((run_dir / "result.json").read_text())["task"]
     sdir = run_dir / "steps" / str(step)
     resume = json.loads((sdir / "resume.json").read_text())
