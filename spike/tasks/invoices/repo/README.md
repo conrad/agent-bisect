@@ -12,57 +12,53 @@ compute_totals(inv)  # {'subtotal': ..., 'discount': ..., 'shipping': ..., 'tax'
 print(render(inv))
 ```
 
-The specification is this file plus two documents, all equally binding:
-
-- [`docs/discounts.md`](docs/discounts.md): the discount types, the order they apply in,
-  and how the invoice-level discount is split across lines.
-- [`docs/output.md`](docs/output.md): the text layout produced by `render` and `money`.
+The specification is this file plus docs/discounts.md (discount types, their order and
+allocation) and docs/output.md (the text layout). All three are equally binding.
 
 ## Money
 
-All amounts are `decimal.Decimal`. "Round" always means round half-up to cents (0.01).
-Every amount the library returns is rounded.
+All amounts are `decimal.Decimal`. Rounding is half-up to cents, and every amount the
+library returns is rounded.
 
 ## Models
 
-- `LineItem(sku, unit_price, qty, category="standard")`. `qty` must be at least 1 and
-  `unit_price` must not be negative; otherwise the constructor raises `ValueError`.
-  A line's **amount** is `round(unit_price * qty)`. Unit prices may have more than two
-  decimal places, so round the product, not the unit price.
-- `Invoice(lines, discounts=[], shipping=Decimal("0"), exempt=False)`. `shipping` is
-  the shipping charge before any waiver. `exempt=True` means the customer is
-  tax-exempt.
+`LineItem(sku, unit_price, qty, category="standard")` describes one line. The
+constructor raises `ValueError` unless qty is a positive integer and unit_price is zero
+or more. The amount of a line is unit_price times qty, rounded.
+
+`Invoice(lines, discounts=[], shipping=Decimal("0"), exempt=False)` holds the lines, a
+list of discounts, the shipping charge before any waiver, and whether the customer is
+tax-exempt.
 
 ## Computing totals
 
-1. **Subtotal** is the sum of the line amounts.
-2. **Line-level discounts** apply to individual lines (docs/discounts.md). A line's
-   **net amount** is its amount minus its line-level discounts.
-3. **Invoice-level discounts** apply to the **base**, the sum of the net amounts, and
-   give one rounded invoice discount (docs/discounts.md). That discount is then
-   **allocated** across the lines (docs/discounts.md, "Allocation").
-4. **Goods total** is `base - invoice discount`.
-5. **Shipping.** Shipping is waived (becomes 0) when the goods total is at least
-   100.00. Otherwise the invoice's `shipping` amount is charged.
-6. **Tax.** Each line's taxable amount is its net amount minus its allocated share of
-   the invoice discount. Each line's tax is `round(taxable * rate)`, rounded **per
-   line**. Shipping is taxed too, at the **highest** rate among the invoice's lines
-   (0 if there are no lines), and that tax is rounded on its own. The invoice tax is the
-   sum of the line taxes and the shipping tax. A tax-exempt invoice has zero tax
-   everywhere.
-7. **Total** is `subtotal - discount + shipping + tax`, where `discount` is all
-   line-level discounts plus the invoice discount.
+The subtotal is the sum of the line amounts. Line-level discounts reduce individual
+lines, and what is left of a line after them is its net amount. The sum of the net
+amounts is the base. Invoice-level discounts reduce the base and produce one rounded
+invoice discount, which is then allocated across the lines as described in
+docs/discounts.md. The goods total is the base minus the invoice discount.
 
-Tax rates by category: `standard` 20%, `reduced` 5%, `zero` 0%. Any other category
-raises `ValueError` from `compute_totals`, `line_breakdown` and `render`, **including on
-tax-exempt invoices**.
+Shipping is free when the goods total reaches 100.00; below that, the invoice's shipping
+charge applies.
+
+Tax is charged per line on the line's net amount less its allocated share, at the rate
+for the line's category, and each line's tax is rounded on its own. Shipping is taxed
+at the largest rate found among the invoice's lines (zero for an invoice with no lines),
+rounded separately. The invoice tax is the line taxes plus the shipping tax, and it is
+zero throughout for an exempt invoice.
+
+The total is the subtotal, less all discounts (line-level and invoice-level), plus
+shipping charged, plus tax.
+
+The categories are standard (20%), reduced (5%) and zero (0%). compute_totals,
+line_breakdown and render raise `ValueError` for a line with any other category; the
+category check does not depend on the exempt flag.
 
 ## API
 
 - `compute_totals(invoice)` returns a dict with exactly the keys `subtotal`,
-  `discount`, `shipping`, `tax` and `total`. `shipping` is the amount actually charged
-  (0 when waived).
+  `discount`, `shipping`, `tax` and `total`, where shipping is the amount charged.
 - `line_breakdown(invoice)` returns one dict per line, in order, with the keys `sku`,
-  `qty`, `amount`, `discount` (the line's line-level discounts plus its allocated share
-  of the invoice discount) and `tax` (the line's tax, without shipping tax).
+  `qty`, `amount`, `discount` (all discount attributed to that line, line-level and
+  allocated) and `tax` (the line's own tax).
 - `render(invoice)` and `money(amount)` are described in docs/output.md.

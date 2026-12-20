@@ -89,6 +89,27 @@ async def _agent(task: str, workspace: Path, out: Path, model: str, first_step: 
             await asyncio.to_thread(S.clone_dir, workspace, writes / tool_use_id)
         return {}
 
+    # SERIAL_TOOLS: the Agent SDK has no switch for parallel tool use, so a second tool call in
+    # the same model call is refused here, before it runs. tool_msg maps each tool call to its
+    # model call; the receive loop fills it, and the hook waits briefly for that to happen.
+    tool_msg: dict[str, str] = {}
+    first_tool: dict[str, str] = {}
+
+    async def one_tool_per_step(_inp: Any, tool_use_id: str | None, _ctx: Any) -> dict:
+        if not S.SERIAL_TOOLS or not tool_use_id:
+            return {}
+        for _ in range(100):
+            if tool_use_id in tool_msg:
+                break
+            await asyncio.sleep(0.03)
+        msg = tool_msg.get(tool_use_id)
+        if msg is None or first_tool.get(msg) == tool_use_id:
+            return {}
+        return {"hookSpecificOutput": {
+            "hookEventName": "PreToolUse", "permissionDecision": "deny",
+            "permissionDecisionReason": "Not run: only one tool call per response is allowed. "
+                                        "Make this call again in your next response if you still need it."}}
+
     opts = ClaudeAgentOptions(
         model=model, effort=S.EFFORT[model], system_prompt=S.SYSTEM,
         tools=[], mcp_servers={SERVER: _server(workspace)}, strict_mcp_config=True,
@@ -98,7 +119,8 @@ async def _agent(task: str, workspace: Path, out: Path, model: str, first_step: 
         # too), so steps are capped below instead, the same way as the API backend.
         max_turns=10_000,
         hooks={"PostToolUse": [HookMatcher(matcher=f"mcp__{SERVER}__write_file",
-                                           hooks=[snap_after_write])]},
+                                           hooks=[snap_after_write])],
+               "PreToolUse": [HookMatcher(matcher=None, hooks=[one_tool_per_step])]},
     )
     if resume:
         opts.resume, opts.resume_session_at, opts.fork_session = (
@@ -160,6 +182,8 @@ async def _agent(task: str, workspace: Path, out: Path, model: str, first_step: 
                         if kind == "TextBlock" and b.text:
                             log.write(f"[{step}] say: {b.text[:300]!r}\n")
                         elif kind == "ToolUseBlock":
+                            tool_msg[b.id] = m.message_id
+                            first_tool.setdefault(m.message_id, b.id)
                             log.write(f"[{step}] {b.name.split('__')[-1]}({json.dumps(b.input)[:120]})\n")
                     if m.stop_reason == "refusal":
                         status = "refusal"
@@ -198,7 +222,7 @@ async def _agent(task: str, workspace: Path, out: Path, model: str, first_step: 
 
     passed, oracle_out = S.oracle(task, workspace)
     (out / "oracle.txt").write_text(oracle_out)
-    result = {"task": task, "model": model, "backend": "pro", "status": status, "passed": passed,
+    result = {"task": task, "model": model, "backend": "pro", "serial_tools": S.SERIAL_TOOLS, "effort": S.EFFORT[model], "status": status, "passed": passed,
               "first_step": first_step, "last_step": step, "tokens": tokens,
               "session_id": session_id}
     (out / "result.json").write_text(json.dumps(result, indent=1))

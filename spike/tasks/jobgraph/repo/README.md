@@ -16,42 +16,36 @@ simulate(g, workers=2)   # {'fetch': (0, 2), 'build': (2, 7), 'test': (7, 10), '
 critical_path(g)         # (10, ['fetch', 'build', 'test'])
 ```
 
-The specification is this file plus three documents, all equally binding:
-
-- [`docs/schedule.md`](docs/schedule.md): `schedule`, batches of jobs.
-- [`docs/simulate.md`](docs/simulate.md): `simulate` and `makespan`, jobs over time.
-- [`docs/paths.md`](docs/paths.md): `topo_order` and `critical_path`.
+The specification is this file plus docs/schedule.md, docs/simulate.md and
+docs/paths.md. All four are equally binding.
 
 ## JobGraph
 
-- `add_job(name, deps=(), priority=0, duration=1, resources=())` adds a job.
-  - Adding a name twice raises `ValueError`.
-  - `duration` must be an `int` of at least 1, otherwise `ValueError`.
-  - `resources` is a collection of names of **exclusive resources** the job needs
-    while it runs (a database, a GPU). Two jobs that share a resource never run at the
-    same time.
-  - Dependencies may name jobs that are added later. They are checked by `validate`.
-- `validate()` raises `UnknownDependencyError` if any job depends on a name that isn't
-  in the graph. `schedule`, `simulate`, `topo_order`, `critical_path` and `subgraph`
-  all validate first.
-- `dependents(name)` returns the jobs that depend on `name` directly, sorted by name.
-- `downstream_count(name)` returns how many *other* jobs depend on `name`, directly or
-  transitively (each job counted once).
-- `upstream(name)` returns the set of jobs `name` depends on, directly or transitively.
-- `subgraph(targets)` returns a new `JobGraph` with only the `targets` and every job
-  they depend on, directly or transitively. Each job keeps all of its attributes
-  (deps, priority, duration, resources). A target that isn't in the graph raises
-  `UnknownDependencyError`.
+`add_job(name, deps=(), priority=0, duration=1, resources=())` adds a job. Names are
+unique (a repeated name is a `ValueError`) and duration is an int, 1 or more (otherwise
+`ValueError`). resources names exclusive resources, such as a database or a GPU, that
+the job holds while it runs; jobs sharing a resource never run at the same time. deps
+may name jobs that haven't been added yet.
 
-`jobgraph.Job` is the frozen dataclass stored in `graph.jobs` (name to `Job`).
+`validate()` raises `UnknownDependencyError` when a dependency names no job in the graph.
+schedule, simulate, topo_order, critical_path and subgraph call it before doing anything
+else.
+
+`dependents(name)` lists, sorted, the jobs with name among their deps.
+`downstream_count(name)` is the number of other jobs that depend on name, directly or
+through other jobs. `upstream(name)` is the set of jobs that name depends on, directly
+or through other jobs.
+
+`subgraph(targets)` returns a new JobGraph containing the targets and everything they
+depend on, directly or through other jobs, each job unchanged. An unknown target raises
+`UnknownDependencyError`.
+
+`graph.jobs` maps names to `jobgraph.Job`, a frozen dataclass.
 
 ## Ordering
 
-`schedule` and `simulate` both pick among ready jobs in this order:
-
-1. higher `priority` first,
-2. then higher `downstream_count` first (unblock more work sooner),
-3. then by name, alphabetically.
+When schedule and simulate choose among ready jobs, they rank them by priority (highest
+first), then by downstream_count (highest first), then by name.
 
 ## Errors
 

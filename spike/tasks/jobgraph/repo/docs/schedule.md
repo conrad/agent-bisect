@@ -1,20 +1,15 @@
-# schedule(graph, workers) -> list[list[str]]
+# schedule(graph, workers)
 
-Groups the jobs into **batches**. Each batch runs as a unit, and a batch starts only
-when the previous one has finished. Durations play no part here.
+Splits the jobs into batches that run one after another, each starting after the
+previous one finishes. Durations don't matter here. workers is at least 1 (otherwise
+`ValueError`).
 
-- `workers` must be >= 1, otherwise `ValueError`.
-- A job is **ready** when all its dependencies are in **earlier** batches.
-- Each batch is filled from the ready jobs, taken in the order from README.md
-  ("Ordering"), until it holds `workers` jobs or no ready job is left:
-  - a ready job that needs a resource already held by a job in this batch is
-    **skipped** (it waits for a later batch), and filling continues with the next
-    ready job.
-- Within a batch, job names are listed in the order they were taken.
-- If jobs remain but none is ready, the graph has a cycle: raise `CycleError`. Never
-  return a partial schedule.
-- An empty graph gives `[]`.
+A job is ready for a batch when all its dependencies are in earlier batches. A batch is
+filled by going through the ready jobs in ranking order (see README.md, Ordering) and
+taking each one that doesn't need a resource already taken by a job in the batch, until
+the batch has workers jobs or the ready jobs run out. Names in a batch are listed in the
+order they were taken.
 
-Example: jobs `a` and `b` both need resource `db`, `c` needs nothing, all have no deps
-and priority 0, and `workers` is 3. The first batch takes `a`, skips `b`, and takes `c`:
-`[["a", "c"], ["b"]]`.
+The result is the list of batches, `[]` for an empty graph. If jobs are left but none
+of them is ready, there is a cycle and schedule raises `CycleError` instead of returning
+anything.

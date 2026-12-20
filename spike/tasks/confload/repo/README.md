@@ -13,37 +13,32 @@ get_bool(cfg, "app.debug", False)      # default when the key is missing
 get_list(cfg, "app.admins")            # ['ann', 'bob']
 ```
 
-The specification is this file plus two documents, all equally binding:
-
-- [`docs/format.md`](docs/format.md): the file syntax, includes, how files are merged,
-  `@unset`, and section inheritance.
-- [`docs/interpolation.md`](docs/interpolation.md): `${...}` references.
+The specification is this file plus docs/format.md (syntax, includes, merging, @unset
+and inheritance) and docs/interpolation.md (`${...}` references). All three are equally
+binding.
 
 ## Loading
 
-`load(path, env=None) -> dict[str, dict[str, str]]` returns the final config as
-`{section: {key: value}}`, after includes, merging, inheritance and interpolation, in
-that order. `env` is the mapping used for `${env:...}` references (an empty mapping if
-`None`; the process environment is never read). Every section that was declared or had
-a key set appears in the result, even if it ends up empty.
+`load(path, env=None)` returns the config as `{section: {key: value}}` with string values.
+Includes and merging come first, then inheritance, then interpolation. env supplies the
+`${env:...}` references; when it is None, no environment variables are defined (the
+process environment is not consulted). Sections that were declared or given keys are
+present in the result even if empty.
 
-Every problem with the files (syntax, missing files, cycles, bad references) raises
-`confload.ConfigError`. No other exception type may escape `load`.
+Any problem with the configuration, including missing files, cycles and bad references,
+is reported by raising `confload.ConfigError`, and load raises nothing else.
 
 ## Reading values
 
-Each getter takes the config returned by `load`, a **path** naming a key, and an
-optional `default`. The path is `section.key`. Section names may contain dots and keys
-may not, so the key is whatever follows the **last** dot: `db.replica.host` is key
-`host` in section `db.replica`. If the key is missing, the getter returns `default` if
-one was given and raises `ConfigError` if not. The default is returned as is, without
-conversion.
+The getters take the loaded config, a path of the form section.key, and an optional
+default. Section names can contain dots and key names cannot, so the path splits at its
+final dot. A missing key gives the default unchanged, or raises `ConfigError` when no
+default was passed.
 
 - `get(cfg, path, default)` returns the string.
-- `get_bool(cfg, path, default)`: `true`, `yes`, `on` and `1` are `True`; `false`, `no`,
-  `off` and `0` are `False`. Case doesn't matter (`TRUE`, `Yes`), and surrounding
-  whitespace is ignored. Anything else raises `ConfigError`.
-- `get_int(cfg, path, default)` converts with Python's `int()` after stripping
-  whitespace. A value `int()` can't convert raises `ConfigError`.
-- `get_list(cfg, path, default)` splits the value on commas, strips whitespace from
-  each item, and drops empty items: `" a, ,b,"` is `["a", "b"]`.
+- `get_bool(cfg, path, default)` accepts true/yes/on/1 and false/no/off/0 in any letter
+  case, ignoring surrounding whitespace, and raises `ConfigError` for anything else.
+- `get_int(cfg, path, default)` returns `int()` of the stripped value and raises
+  `ConfigError` when that conversion fails.
+- `get_list(cfg, path, default)` returns the comma-separated items, each stripped, with
+  empty items left out.

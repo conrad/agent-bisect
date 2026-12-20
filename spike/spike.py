@@ -31,15 +31,20 @@ RUNS = SPIKE / "runs"
 BUDGET_FILE = RUNS / "budget.json"
 CC_CWD = RUNS / "_claude_cwd"  # pro backend: fixed cwd, so Claude Code can find its sessions to fork
 INPUT_TOKEN_CAP = 25_000_000  # approved hard cap, counts cache reads and writes too
-MAX_STEPS = 40
+MAX_STEPS = 80
+# One tool call per step (model call). Without it Haiku batches every read into one call and
+# runs are 5-9 steps, too few checkpoints to bisect. See docs/spike.md, "Agent settings".
+SERIAL_TOOLS = True
 AGENT_MODEL = "claude-haiku-5-5"
 STRONG_MODEL = "claude-sonnet-5-5"
-EFFORT = {AGENT_MODEL: "medium", STRONG_MODEL: "high"}
+EFFORT = {AGENT_MODEL: "low", STRONG_MODEL: "high"}  # agent was "medium" until 2026-12-20
 
 SYSTEM = (
     "You are a software engineer fixing bugs in a small Python library. Work only through "
     "the tools provided. When you are confident the library matches its specification, reply "
     "with a short summary and no tool calls."
+    + (" Call exactly one tool per response; you will see its result before your next call."
+       if SERIAL_TOOLS else "")
 )
 PROMPT = (
     "The library in this repository has bugs. Fix it so that it behaves exactly as specified "
@@ -205,6 +210,7 @@ def agent(client, task: str, workspace: Path, messages: list, model: str, out: P
             resp = client.messages.create(
                 model=model, max_tokens=16000, system=SYSTEM, tools=TOOLS, messages=messages,
                 cache_control={"type": "ephemeral"}, output_config={"effort": EFFORT[model]},
+                tool_choice={"type": "auto", "disable_parallel_tool_use": SERIAL_TOOLS},
             )
             i, o = charge(model, resp.usage)
             tokens["input"] += i
@@ -236,7 +242,7 @@ def agent(client, task: str, workspace: Path, messages: list, model: str, out: P
         log.close()
     passed, oracle_out = oracle(task, workspace)
     (out / "oracle.txt").write_text(oracle_out)
-    result = {"task": task, "model": model, "backend": "api", "status": status, "passed": passed,
+    result = {"task": task, "model": model, "backend": "api", "serial_tools": SERIAL_TOOLS, "effort": EFFORT[model], "status": status, "passed": passed,
               "first_step": first_step, "last_step": step, "tokens": tokens}
     (out / "result.json").write_text(json.dumps(result, indent=1))
     clone_dir(workspace, out / "final")
@@ -359,8 +365,11 @@ def cmd_report(_: argparse.Namespace) -> None:
         if not res:
             continue
         print(f"\n== {tdir.name}")
-        for be in sorted({r.get("backend", "api") for r in res}):
-            counted = [r for r in res if r.get("backend", "api") == be and r["status"] not in STOPPING]
+        def setting(r: dict) -> str:
+            return (r.get("backend", "api") + (" serial" if r.get("serial_tools") else "")
+                    + f" effort={r.get('effort', 'medium')}")
+        for be in sorted({setting(r) for r in res}):
+            counted = [r for r in res if setting(r) == be and r["status"] not in STOPPING]
             print(f"  {be}: {sum(r['passed'] for r in counted)}/{len(counted)} fresh runs pass")
         for r, path in zip(res, runs):
             run_dir = path.parent

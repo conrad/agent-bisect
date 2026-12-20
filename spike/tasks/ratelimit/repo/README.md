@@ -14,32 +14,27 @@ per_user = KeyedLimiter(
 per_user.allow("alice")  # True or False
 ```
 
-The specification is this file plus two documents, all equally binding:
-
-- [`docs/limiters.md`](docs/limiters.md): `TokenBucket`, `FixedWindow`, `SlidingLog`
-  and `Composite`.
-- [`docs/keyed.md`](docs/keyed.md): `KeyedLimiter`.
+The specification is this file plus docs/limiters.md (the four limiter types) and
+docs/keyed.md (KeyedLimiter). All three are equally binding.
 
 ## Common rules
 
-Every limiter (`TokenBucket`, `FixedWindow`, `SlidingLog`, `Composite`) has these
-methods. `n` is the number of units a request needs.
+Every limiter (TokenBucket, FixedWindow, SlidingLog, Composite) has three methods, where
+n is the number of units a request needs:
 
-- `can_acquire(n=1) -> bool`: whether `try_acquire(n)` would succeed right now. It
-  changes nothing.
-- `try_acquire(n=1) -> bool`: if the request fits, consume `n` units and return `True`;
-  otherwise consume nothing and return `False`.
-- `retry_after(n=1) -> float`: how many seconds from now until `try_acquire(n)` would
-  succeed, assuming nothing else is acquired in the meantime. `0.0` if it would succeed
-  now, and `math.inf` if it never will. It changes nothing.
+- `can_acquire(n=1)` tells whether `try_acquire(n)` would succeed now.
+- `try_acquire(n=1)` consumes n units and returns True if the request fits, and returns
+  False without consuming anything if it doesn't.
+- `retry_after(n=1)` is the number of seconds until `try_acquire(n)` would succeed if
+  nothing else were acquired meanwhile: 0.0 if it would succeed now, `math.inf` if it
+  never would.
 
-All three raise `ValueError` when `n <= 0`, or when `n` is larger than the limiter
-could ever allow at once (a bucket's capacity, a window's limit). Such a request is an
-error, not a denial: it must raise, not return `False`.
+A request with n of zero or less, or larger than the limiter's capacity or limit, is
+invalid, and all three methods raise `ValueError` for it.
 
-Looking at a limiter never changes its future behaviour: calling `can_acquire`,
-`retry_after`, `available` or `remaining` any number of times, at any times, must not
-change what later calls return.
+Only `try_acquire` changes a limiter's state as far as callers can observe. The query
+methods (can_acquire, retry_after, available, remaining) can be called any number of
+times without affecting later results.
 
 `clock` is always a zero-argument callable that returns the current time in seconds,
 as a float. `ratelimit.FakeClock` is provided for tests.

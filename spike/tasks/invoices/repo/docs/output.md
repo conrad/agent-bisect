@@ -1,34 +1,23 @@
 # Output
 
-## `money(amount) -> str`
+## money(amount)
 
-Formats an amount with two decimals and a comma between each group of three digits:
-`money(Decimal("1234.5"))` is `"1,234.50"`. A negative amount is shown in parentheses
-with no minus sign: `money(Decimal("-1234.5"))` is `"(1,234.50)"`.
+Returns the amount with two decimal places and comma thousands separators. Negative
+amounts are written in parentheses without a minus sign.
 
-## `render(invoice) -> str`
+## render(invoice)
 
-Every row is a left column exactly 20 characters wide (left-aligned, padded with
-spaces) followed by a right column exactly 12 characters wide (right-aligned). The
-rows are, in order:
+Each row has a 20-character left-aligned label column and a 12-character right-aligned
+value column. Labels too long to leave a space before the value column are shortened to
+18 characters plus `…` (U+2026).
 
-1. One row per line item. Left: `"<sku> x<qty>"`. Right: `money(amount)`, the line's
-   amount before discounts. The left text must leave at least one space before the
-   right column, so it is at most 19 characters: a longer label is cut to its first 18
-   characters followed by `…` (a single character, U+2026).
-2. A separator row of 32 `-` characters.
-3. `Subtotal`, with the subtotal.
-4. `Discount`, with `money` of the **negated** total discount (so it shows in
-   parentheses). This row is left out when the discount is zero.
-5. `Shipping`, with `money(shipping)`, or the text `FREE` when shipping was waived. This
-   row is left out only when the invoice's `shipping` is zero.
-6. `Tax`, with the tax.
-7. `Total`, with the total.
+Rows, in order: one per line item (label `<sku> x<qty>`, value the line's amount before
+discounts); a row of 32 hyphens; Subtotal; Discount (the total discount as a negative
+amount, omitted when there is no discount); Shipping (FREE when waived; the row is
+omitted when the invoice has no shipping charge); Tax; Total. Rows are joined with
+newlines and the output ends with one newline.
 
-Rows are joined with `\n`, and the result ends with a single `\n`.
-
-Example, for one line `LineItem("pen", Decimal("2.50"), 4)` with `PercentOff(10)` and
-shipping 4.95:
+Example: one line `LineItem("pen", Decimal("2.50"), 4)`, `PercentOff(10)`, shipping 4.95:
 
 ```
 pen x4                     10.00
