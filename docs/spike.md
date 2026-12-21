@@ -84,7 +84,7 @@ The script's hard cap is set at 32M input tokens (25M until 2026-12-20). Disk us
 
 ## Status (2026-12-20): run, awaiting review
 
-The spike has run as far as the budget allows: 22.4M of the 25M input-token cap, and the plan's 5-hour usage window reached 92% during the last batch (the soft stop worked: running rollouts finished, nothing new started). Results and a recommendation are below. **Step 0 waits for the user's review.**
+The spike has run. It used 29.6M of the 32M input-token cap (raised from 25M for a second resample), on the Pro plan. Results and a recommendation are below. **Step 0 waits for the user's review.**
 
 How the setup changed on the way, in order (each change is recorded on the runs it applies to, and `report` keeps them apart):
 
@@ -109,45 +109,56 @@ Fresh runs on the `pro` backend:
 | Haiku 5.5, medium, one tool per step, unhinted specs | 3/3 | 3/3 | 3/3 | 3/3 | 3/3 | |
 | Haiku 5.5, low, one tool per step | 3/3 | 3/3 | 2/3 | 3/3 | 3/3 | 3/3 |
 | Haiku 4.5, one tool per step | 0/2 | 0/2 | 0/2 | 0/2 | 0/2 | 0/3 |
-| Haiku 4.5, tuned tasks | | **3/4** | | **2/4** | | |
+| Haiku 4.5, tuned tasks | | **4/8** | | **3/8** | | |
 
 - **Haiku 5.5 is too strong for tasks of this size.** It reads every file, checks the code against the spec rule by rule, and fixes or builds everything in one pass, even with no hints in the spec and at low effort. It implemented the whole `csvjoin` feature correctly in all 3 runs.
 - **Haiku 4.5 is on the other side of a cliff**: 0/13 untuned, but often close (1–4 hidden tests failing out of 23–85). Removing the 1–3 bugs it missed in every run put `jobgraph` and `ratelimit` in range.
-- So the "Go" precondition (2 tasks between 10% and 90%) is **met, but only with a weaker model and tasks tuned to it, and on 4 runs per task**, which can't distinguish, say, 50% from 25%.
+- So the "Go" precondition (2 tasks between 10% and 90%) is **met, but only with a weaker model and tasks tuned to it, and on 8 runs per task.
 
 ### 2. Is there a point of no return? (question 2)
 
-One failed run was resampled: `jobgraph` `run-433a2b` (Haiku 4.5, 17 steps, failed one hidden test, `test_resource_held_by_running_job`). In it, steps 1–11 read the docs and code, step 12 ran the tests, **step 13 rewrote `scheduler.py` without fixing that bug**, steps 14–15 fixed the other files, step 16 saw the visible tests pass, and step 17 stopped.
+Two failed runs were resampled with Haiku 4.5, 8 rollouts per step. The "fresh" column is the task's pass rate from scratch (8 runs).
 
-| Resample from step | 1 (fresh runs) | 6 | 11 | 13 | 14 | 16 |
+`jobgraph` `run-433a2b` (17 steps; failed one hidden test, `test_resource_held_by_running_job`). Steps 1–11 read the docs and code, step 12 ran the tests, **step 13 rewrote `scheduler.py` without fixing that bug**, steps 14–15 fixed the other files, step 16 saw the visible tests pass, step 17 stopped.
+
+| From step | fresh | 6 | 11 | 13 | 14 | 16 |
 |---|---|---|---|---|---|---|
-| Pass rate | 2/4 | 0/4 | 1/4 | 0/4 | 0/4 | 0/4 |
+| Pass rate | 3/8 | 1/8 | 3/8 | 0/8 | 0/8 | 0/8 |
 
-- From step 13 on, 0/12: once the bad `scheduler.py` is written and the visible tests pass, the agent never goes back to it. That part is a clear, findable boundary.
-- Before step 13 the rate is low and noisy (1/8 from steps 6 and 11, against 2/4 from the start). The same bug was missed in 15 of the 16 failing replays. **The failure looks mostly like a per-bug miss probability, not one bad decision**: the run was already likely to fail before step 13, and step 13 made it certain.
-- With 4 rollouts per step, this is consistent with the "Adjust" outcome (a gradual decline that ends in a hard floor), not with a single sharp drop. A second failed run (`ratelimit` `run-225a44`) wasn't resampled for lack of budget.
+`ratelimit` `run-225a44` (19 steps; failed two hidden tests, both about `SlidingLog` in `window.py`). Steps 1–13 read and ran tests, steps 14–17 rewrote the four modules (**`window.py` at step 15**), step 18 ran the tests, step 19 stopped.
+
+| From step | fresh | 6 | 11 | 14 | 15 | 16 |
+|---|---|---|---|---|---|---|
+| Pass rate | 4/8 | 0/8 | 0/8 | 0/8 | 0/8 | 0/8 |
+
+- **`jobgraph` shows a findable boundary.** The rate is about the fresh rate up to step 11 (3/8) and 0/24 from step 13, the step that wrote the file with the missed bug. A bisection between steps 11 and 13 finds it.
+- **`ratelimit` shows no boundary: 0/40 from every step**, including step 6, although fresh runs pass 4/8. The same bug (`R12`, `SlidingLog.retry_after`) was missed in 39 of 40 replays. In 22 of them the agent also broke correct code (the idle-timeout boundary, a bug removed from this task when it was tuned).
+- **Replays from early steps pass much less often than fresh runs.** Steps 1–5 are identical in every run of both tasks (the same files read in the same order), so a replay from step 6 starts from almost the same place as a fresh run. Yet replays from step 6 passed **1/16**, against **7/16** for fresh runs (Fisher exact p ≈ 0.04). The replays' behaviour looks the same on the surface (similar numbers of reads, writes and test runs). Possible causes: chance; the extra `Continue.` user message that `pro` replays add; or something else in how a forked Claude Code session resumes. **This wasn't resolved.** It matters, because a replay bias pushes every pass rate down and would make the tool place the point of no return too early.
 
 ### 3. Does replay work? (question 3)
 
-Yes. All 20 replays carried on from the restored history and workspace without confusion: after the `Continue.` message they picked up the next file or test run as if uninterrupted, and none restarted the task or re-read everything. One bug was found and fixed on the way (a relative `--run` path crashed the usage logger; replay now resolves the path).
+Mechanically, yes: all 60 replays carried on from the restored history and workspace without confusion; after `Continue.` they picked up the next file or test run, and none restarted the task. One bug was fixed on the way (a relative `--run` path crashed the usage logger).
+
+But see the last point under question 2: replays from early steps of the `pro` backend pass less often than fresh runs, so **replay fidelity is not yet established**. The `api` backend, which restores the exact message list and adds no message, wasn't run (it needs an API key).
 
 ### 4. Cost (question 4)
 
 - Input tokens are 85–92% cache reads in every setting.
 - Per fresh run: Haiku 4.5 on `jobgraph`/`ratelimit` 0.1–0.2M input; Haiku 5.5 on the v2 tasks 0.1–0.2M, on `csvql` 0.4–0.5M, on `csvjoin` 0.45–0.75M.
-- Per replay: 28–200k input, falling with the start step.
-- One bisection here (5 steps × 4 rollouts, on a 17-step run) took about 1.6M input. The 10–30M estimate in workflow.md is reasonable for 25–40-step runs with 8 rollouts per step.
-- Total for the spike: 22.4M input (of which ~19.5M cache reads), 1.9M output, on the Pro plan; no money spent. The spike filled most of one 5-hour usage window.
+- Per replay: 28–200k input, falling with the start step. Resampling one 17–19-step run at 5 steps × 8 rollouts took about 3.5M input.
+- The 10–30M estimate in workflow.md is reasonable for 25–40-step runs with 8 rollouts per step.
+- Total for the spike: 29.6M input (most of it cache reads), 2.3M output, on the Pro plan, across two 5-hour usage windows; no money spent.
 
 ### 5. Stronger model (question 5)
 
 Not run (budget).
 
-### Recommendation: Adjust
+### Recommendation: Adjust, and check replay fidelity first
 
-- **Replay works** and is cheap enough. That assumption holds.
-- **Same-model pass rates between 0% and 100% exist but are fragile.** With hand-written tasks they took a weaker model and tasks tuned to it. Current models pass well-specified, few-hundred-line tasks almost every time. Real failures will come from bigger, messier tasks, and the tool should expect them.
-- **The pass-rate curve is the right main output, not a single step.** In the one run measured, the probability of success declined before the decisive step and hit zero at it; reporting "step 13" alone would hide that the run was already unlikely to succeed at step 6. This matches the decision rule's "Adjust": make the curve the main output, raise the default rollouts (4 is too few to tell 25% from 0%; 8 is a better floor), and re-plan Milestone 4 accordingly.
-- **Needs the user's decision before Step 0:** accept "Adjust" and update `design.md`/`plan.md`, or first spend more (a fresh usage window and a higher cap) to resample a second failed run with 8 rollouts per step, which would firm up question 2.
+- **Replay works mechanically** and is cheap enough.
+- **Same-model pass rates between 0% and 100% exist but are fragile.** With hand-written tasks they took a weaker model (Haiku 4.5) and tasks tuned to it. Current models pass well-specified, few-hundred-line tasks almost every time. Real failures will come from bigger, messier tasks, and the tool should expect them.
+- **A point of no return can be found in some runs, not all.** `jobgraph` had a clear one at the step that wrote the bad file; `ratelimit` was at 0% from every probed step. The tool should report the pass-rate curve as its main output, say plainly when the curve is flat (no step found), and use at least 8 rollouts per step. That is the decision rule's "Adjust": make the curve the main output, raise the default rollouts, and re-plan Milestone 4.
+- **New requirement: a replay-fidelity check.** Replays from early steps passed 1/16 against 7/16 for fresh runs. Before trusting any curve, the tool must compare the pass rate from an early step (where the agent hasn't yet acted) with fresh runs, and warn when they differ. This belongs in the design as a check the tool runs, and it should be built early (around the replay engine), using the API backend's exact restore rather than a resume message.
+- **Needs the user's decision before Step 0:** accept this and update `design.md`/`plan.md` (curve as main output, 8 rollouts by default, a replay-fidelity check), or first test fidelity directly on the `api` backend (about 16 fresh runs and 16 early-step replays of `jobgraph`/`ratelimit` with Haiku 4.5: roughly 3–4M input tokens; about $2 at Haiku 4.5 API prices of $1/MTok input, $0.10 cache hits, $5 output, though the minimum credit purchase is $5).
 
-**How to pick up:** tasks are built and checked as before (`bugs.py [--skip]`, `bugcheck.py`, `verify-tasks`). The agent model is chosen with `--model` (`claude-haiku-4-5` for the in-range tasks). The next resample would be `uv run spike/spike.py replay --run spike/runs/ratelimit/run-225a44 --step K --n 8 --model claude-haiku-4-5`.
+**How to pick up:** tasks are built and checked as before (`bugs.py [--skip]`, `bugcheck.py`, `verify-tasks`). The agent model is chosen with `--model` (`claude-haiku-4-5` for the in-range tasks). A fidelity test on the API: `runs --task jobgraph --n 8 --backend api --model claude-haiku-4-5`, then `replay --run <a failed run> --step 6 --n 8 --model claude-haiku-4-5`.
