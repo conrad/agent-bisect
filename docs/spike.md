@@ -1,6 +1,6 @@
 # Feasibility spike
 
-**Budget approved: 25M input-token hard cap.**
+**Budget approved: 25M input-token hard cap, raised to 32M on 2026-12-20 for a second resample.**
 
 A throwaway experiment, run before Step 0, to test whether the core assumptions in [design.md](design.md) hold for real agents. If they don't, we change the design before building on it.
 
@@ -74,7 +74,7 @@ This is rough and depends on task size. All figures are input tokens, most of th
 | Stronger model *(optional)* | ~12 partial runs | ~3M |
 | **Total** | | **~15–20M**, plus ~1M output |
 
-The script's hard cap is set at 25M input tokens. Disk use is small, under 1 GB, since the workspaces are APFS clones of small repos.
+The script's hard cap is set at 32M input tokens (25M until 2026-12-20). Disk use is small, under 1 GB, since the workspaces are APFS clones of small repos.
 
 ## Decision rule
 

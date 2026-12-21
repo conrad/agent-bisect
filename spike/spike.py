@@ -30,7 +30,7 @@ TASKS = SPIKE / "tasks"
 RUNS = SPIKE / "runs"
 BUDGET_FILE = RUNS / "budget.json"
 CC_CWD = RUNS / "_claude_cwd"  # pro backend: fixed cwd, so Claude Code can find its sessions to fork
-INPUT_TOKEN_CAP = 25_000_000  # approved hard cap, counts cache reads and writes too
+INPUT_TOKEN_CAP = 32_000_000  # approved hard cap, counts cache reads and writes too
 MAX_STEPS = 80
 # One tool call per step (model call). Without it Haiku batches every read into one call and
 # runs are 5-9 steps, too few checkpoints to bisect. See docs/spike.md, "Agent settings".
