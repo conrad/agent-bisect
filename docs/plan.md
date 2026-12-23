@@ -51,7 +51,7 @@ These must always hold. Each is tested from the step that introduces the code it
 
 ## Step S: Feasibility spike (before Step 0)
 
-- [ ] S: Feasibility spike
+- [x] S: Feasibility spike
 
 A throwaway experiment that tests the core assumptions before anything is built. The details are in [spike.md](spike.md).
 *Done when:*
@@ -62,7 +62,7 @@ A throwaway experiment that tests the core assumptions before anything is built.
 
 ## Milestone 0: Skeleton
 
-- [ ] 0: Project scaffold
+- [x] 0: Project scaffold
 - [ ] 1: Interfaces, schemas and shared test fixtures
 
 0. **Project scaffold.**
@@ -200,7 +200,7 @@ A throwaway experiment that tests the core assumptions before anything is built.
 ## Milestone 3: Replay core (`triage`, `gc`)
 
 - [ ] 14: Replay from step k
-- [ ] 15: `triage` command
+- [ ] 15: `triage` command and replay-fidelity check
 - [ ] 16: Interventions
 - [ ] 17: `gc` command and disk reporting
 
