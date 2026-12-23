@@ -41,3 +41,11 @@ def test_overrides_apply() -> None:
     assert make_run(final_status="INTERRUPTED").final_status == "INTERRUPTED"
     assert make_step("r", 2, latency_ms=7).latency_ms == 7
     assert build_recorded_run(1, status="PASS").run.final_status == "PASS"
+
+
+def test_action_payloads_match_the_schema_action_shape() -> None:
+    from agent_bisect.schema import validate
+    from fixtures.schema_examples_loader import golden_with_bad_action
+
+    for step in build_recorded_run(3, unchanged_steps=frozenset({2})).steps:
+        validate("golden", golden_with_bad_action(step.action_payload))

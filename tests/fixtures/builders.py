@@ -45,8 +45,13 @@ def make_step(run_id: str, step_index: int, **overrides: Any) -> Step:
         operation_name="chat",
         prompt_messages_hash=sha256_hex("prompt", run_id, step_index),
         action_payload={
-            "tool": "write_file",
-            "input": {"path": f"file_{step_index}.txt", "content": f"step {step_index}\n"},
+            "tool_calls": [
+                {
+                    "name": "write_file",
+                    "input": {"path": f"file_{step_index}.txt", "content": f"step {step_index}\n"},
+                }
+            ],
+            "stop_reason": "tool_use",
         },
         post_state_sha=tree_sha(run_id, step_index),
         latency_ms=100,
@@ -84,7 +89,10 @@ def build_recorded_run(
             step = make_step(
                 run_id,
                 k,
-                action_payload={"tool": "read_file", "input": {"path": "README.md"}},
+                action_payload={
+                    "tool_calls": [{"name": "read_file", "input": {"path": "README.md"}}],
+                    "stop_reason": "tool_use",
+                },
                 tool_name="read_file",
                 post_state_sha=state,
             )

@@ -62,19 +62,29 @@
     }
   ],
   "bad_action": {
-    "tool": "write_file",
-    "input": {
-      "path": "src/auth/session.py",
-      "content": "..."
-    }
+    "tool_calls": [
+      {
+        "name": "write_file",
+        "input": {
+          "path": "src/auth/session.py",
+          "content": "..."
+        }
+      }
+    ],
+    "stop_reason": "tool_use"
   },
   "passing_actions": [
     {
-      "tool": "write_file",
-      "input": {
-        "path": "src/auth/lock.py",
-        "content": "..."
-      }
+      "tool_calls": [
+        {
+          "name": "write_file",
+          "input": {
+            "path": "src/auth/lock.py",
+            "content": "..."
+          }
+        }
+      ],
+      "stop_reason": "tool_use"
     }
   ],
   "baseline": {

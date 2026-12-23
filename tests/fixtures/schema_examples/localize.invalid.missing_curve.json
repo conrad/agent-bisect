@@ -19,20 +19,30 @@
   "shape": "cliff",
   "explanation": {
     "original_action": {
-      "tool": "write_file",
-      "input": {
-        "path": "src/auth/session.py",
-        "content": "..."
-      }
+      "tool_calls": [
+        {
+          "name": "write_file",
+          "input": {
+            "path": "src/auth/session.py",
+            "content": "..."
+          }
+        }
+      ],
+      "stop_reason": "tool_use"
     },
     "passing_actions": [
       {
         "action": {
-          "tool": "write_file",
-          "input": {
-            "path": "src/auth/lock.py",
-            "content": "..."
-          }
+          "tool_calls": [
+            {
+              "name": "write_file",
+              "input": {
+                "path": "src/auth/lock.py",
+                "content": "..."
+              }
+            }
+          ],
+          "stop_reason": "tool_use"
         },
         "count": 8
       }
