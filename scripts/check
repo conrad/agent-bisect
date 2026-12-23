@@ -1,0 +1,12 @@
+#!/usr/bin/env bash
+# Runs everything a step must pass: lint, types, tests with coverage.
+# Usage: scripts/check   (from anywhere in the repo)
+set -euo pipefail
+cd "$(dirname "$0")/.."
+
+echo "== ruff (lint)";   uv run ruff check src tests
+echo "== ruff (format)"; uv run ruff format --check src tests
+echo "== pyright";       uv run pyright
+echo "== pytest + coverage"
+uv run pytest --cov --cov-branch --cov-report=term-missing --cov-fail-under=90
+echo "== check passed"

@@ -20,7 +20,7 @@ A tool that finds the step where a failed LLM agent run became unrecoverable, by
 ## Commands
 
 - `uv run agent-bisect ...` runs the CLI.
-- `check` runs tests, lint, types and coverage. It's defined in Step 0; use whatever entry point that step creates.
+- `scripts/check` runs lint, format check, types and tests with branch coverage (≥ 90%). It skips `slow`, `bench` and `real_model` tests.
 - `uv run pytest -m slow`, `-m bench` and `-m e2e` run those layers.
 - `uv run pytest -m real_model` spends real tokens. **Never run it without the user confirming a budget first.**
 

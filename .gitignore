@@ -1,2 +1,9 @@
 spike/runs/
 __pycache__/
+
+.venv/
+.agent-bisect/
+.coverage
+.pytest_cache/
+.ruff_cache/
+mutants/

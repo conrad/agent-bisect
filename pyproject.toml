@@ -1,0 +1,65 @@
+[project]
+name = "agent-bisect"
+version = "0.1.0"
+description = "Find the step where a failed LLM agent run became unrecoverable, by replaying it from checkpoints."
+authors = [
+    { name = "Matt Conrad", email = "mmconrad@gmail.com" }
+]
+requires-python = ">=3.14"
+dependencies = []
+
+[project.scripts]
+agent-bisect = "agent_bisect.cli:run"
+
+[build-system]
+requires = ["uv_build>=0.13.15,<0.14.0"]
+build-backend = "uv_build"
+
+[dependency-groups]
+dev = [
+    "coverage>=7.18.0",
+    "hypothesis>=6.177.3",
+    "mutmut>=3.10.0",
+    "pyright>=1.1.414",
+    "pytest>=9.2.0",
+    "pytest-benchmark>=5.3.1",
+    "pytest-cov>=7.1.0",
+    "pytest-socket>=0.8.1",
+    "ruff>=0.17.8",
+]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = ["--strict-markers", "--disable-socket", "-p", "pytester"]
+markers = [
+    "e2e: runs the actual CLI commands on fixture tasks",
+    "slow: statistical tests over many seeds (skipped unless selected with -m)",
+    "bench: performance budgets (skipped unless selected with -m)",
+    "real_model: calls a real model and spends tokens (skipped unless selected with -m; confirm a budget first)",
+]
+
+[tool.coverage.run]
+branch = true
+source = ["agent_bisect"]
+# A 3-line shim, exercised by a subprocess test that coverage can't see.
+omit = ["*/agent_bisect/__main__.py"]
+
+[tool.coverage.report]
+fail_under = 90
+show_missing = true
+skip_covered = true
+
+[tool.ruff]
+line-length = 100
+extend-exclude = ["spike"]
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "B", "UP", "SIM", "RUF"]
+
+[tool.pyright]
+typeCheckingMode = "strict"
+include = ["src", "tests"]
+exclude = ["spike", "**/__pycache__"]
+pythonVersion = "3.14"
+venvPath = "."
+venv = ".venv"
