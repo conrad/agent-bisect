@@ -38,7 +38,7 @@ Triage reruns the task from step 0 several times and reports the pass rate. It's
 ### 3. Localize a failure (expensive, unattended)
 
 ```bash
-agent-bisect localize --run-id run_01J9 --rollouts 4 --max-replay-tokens 20M
+agent-bisect localize --run-id run_01J9 --rollouts 8 --max-replay-tokens 20M
 ```
 
 The method is chosen from the pass rate measured when rerunning from step 0:
@@ -53,6 +53,7 @@ Illustrative output:
 
 ```
 Reproducibility: 3/8 reruns from step 0 pass (38%) → same-model bisection
+Replay fidelity: 3/8 replays from step 1 pass (vs 3/8 fresh) → OK
 
 Pass rate when resampling from step k:
   step  1   ████████░░  38%
@@ -64,8 +65,8 @@ Pass rate when resampling from step k:
 
 Root step: 38 (sharp cliff: a single decision)
 Original action at 38:  edit src/auth/session.py: wrap refresh() in try/except, return None
-Passing rollouts at 38: 4/4 edit src/auth/lock.py: hold the lock across read+write
-Context ablation at 38: pruned context → 3/4 pass (context-sensitive)
+Passing rollouts at 38: 8/8 edit src/auth/lock.py: hold the lock across read+write
+Context ablation at 38: pruned context → 6/8 pass (context-sensitive)
 Replays: 26 rollouts, 14.2M tokens (11.8M cache reads)
 ```
 
@@ -97,6 +98,9 @@ agent-bisect check --fixtures evals/golden.jsonl --agent-version v2
    - A sharp cliff means one bad decision.
    - A gradual decline means problems that piled up over several steps.
    - Dips that recover mark earlier mistakes the agent could still recover from.
+   - A flat curve (0% from every probed step) means no single step can be named. The tool says so rather than guessing.
+
+   If replays from step 1 pass much less often than fresh reruns, the tool warns that its replays are biased and the curve can't be trusted.
 3. **What the agent should have done instead.** The rollouts that pass from the same state at the same step show the alternatives. The explanation is an observed difference (for example, "it patched the symptom instead of the lock"), not an LLM's guess.
 4. **Whether the context caused it.** If trimming the context at the critical step fixes the run, the problem is context management, not reasoning, and the fix is different.
 5. **For failures that happen every time: whether a stronger model would succeed, and from where.**

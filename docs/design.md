@@ -11,6 +11,9 @@ v1 answers it by experiment:
 2. Replay from step *k* several times.
 3. Check each replay with the task's oracle.
 4. Binary-search over *k* for the point where the pass rate drops to zero.
+5. Report the pass rate at each probed step (the **curve**) as the main output. The critical step is named only when the curve drops cleanly; when it's flat or declines gradually, the tool says so instead of naming a step.
+
+The [spike](spike.md) showed why the curve comes first: one real failure had a clean drop at the step that wrote the bad file, and another was at 0% from every probed step, so there was no single step to name.
 
 ## Kept from the spec
 
@@ -35,7 +38,8 @@ v1 answers it by experiment:
 5. **Realistic replay budgets.** One rollout of a long coding run can use over a million tokens. Defaults are sized accordingly. Prompt caching, parallel rollouts and capped replay length are part of v1.
 6. **A built-in harness only.** *Why:* replay needs control of the model loop (restoring the conversation, swapping the model). An arbitrary `--agent-cmd` can't be resumed partway through. The replay core is built behind an interface so adapters for other frameworks can be added later.
 7. **A cheap `triage` command.** It reruns from step 0 to report the pass rate and nothing else. It can run on every failure. Full localization runs only on the failures someone picks.
-8. **A `check` command for fixes.** It replays a new agent version from a golden fixture. This closes the loop: localize, fix, then verify at the step that failed.
+8. **A replay-fidelity check.** Before trusting a curve, the tool replays from the first step (before the agent has acted) K times and compares that pass rate with triage's fresh reruns. If they differ, it warns that replays are biased and the curve can't be trusted. *Why:* in the spike, replays through the Pro-plan backend passed 1/16 from an early step against 7/16 for fresh runs. The cause wasn't settled (likely the extra resume message that backend needs), so the tool must detect such a bias rather than assume it away.
+9. **A `check` command for fixes.** It replays a new agent version from a golden fixture. This closes the loop: localize, fix, then verify at the step that failed.
 
 ## Implementation decisions
 
@@ -45,7 +49,8 @@ v1 answers it by experiment:
 | File timestamps | Not restored, because git trees don't store them. Contents, paths and the executable bit are restored exactly. |
 | `post_state_sha` on steps that don't change files | Copied from the previous step. |
 | Determinism in tests | Tests run against a scripted or simulated model only. Real-model pass rates come from rollouts. |
-| Noisy probes | A step counts as recoverable if any of its K rollouts passes. After the search converges, re-probe the step before the critical one and the critical step with more rollouts. If the drop isn't clean, report the curve rather than one step. |
+| Noisy probes | K = 8 rollouts per step by default; the spike found smaller K too noisy. During the search, a step counts as recoverable if any of its rollouts passes, and its remaining rollouts are cancelled (so its rate is shown as a lower bound). After the search converges, re-probe the step before the critical one and the critical step with all K rollouts. If the drop isn't clean, report the curve and name no step. |
+| Replay fidelity | Replay restores the exact recorded conversation and sends nothing extra (no "continue" message). The fidelity check compares replays from the first step with fresh reruns using Fisher's exact test, and warns at p < 0.05. |
 | Which steps can be the critical step | Only steps where the model chose an action. Steps that only executed a tool can't be resampled on their own. |
 | What `do_context` prunes | v1 rule: keep the system prompt, the task and the last N turns, and replace older tool outputs with a short stub. A smarter selection is postponed. |
 | Model provider | Anthropic first, behind a provider-neutral `ModelClient`. |

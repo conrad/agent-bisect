@@ -58,6 +58,8 @@ A throwaway experiment that tests the core assumptions before anything is built.
 - `docs/spike.md` has results for its questions and a go / adjust / stop recommendation.
 - You have reviewed the recommendation.
 
+*Outcome (2026-12-22):* **Adjust**, accepted. The pass-rate curve is the main output, rollouts default to 8 per step, and a replay-fidelity check is added (Step 15). The API-backend fidelity test was skipped; Checkpoint A covers it instead.
+
 ## Milestone 0: Skeleton
 
 - [ ] 0: Project scaffold
@@ -214,11 +216,15 @@ A throwaway experiment that tests the core assumptions before anything is built.
     - The length cap ends replays as configured.
     - I1, I5, I6, I7 and I8 hold (I8 tested with 8 concurrent rollouts).
     - I9 still holds inside replays.
-15. **`triage` command.** Rerun from step 0 K times (default 8) and record the pass rate.
+15. **`triage` command and replay-fidelity check.**
+    - Rerun from step 0 K times (default 8) and record the pass rate.
+    - Then replay from the first model-chosen step K times and compare the two rates (Fisher's exact test, see design.md). Warn when p < 0.05.
+
     *Done when:*
     - On `SimulatedPolicy` tasks set to pass 0%, 50% and 100% of the time, triage reports rates consistent with those settings over 200 reruns each (`slow`).
-    - The result is stored in `triage_results`.
-    - **Checkpoint A (*manual, `real_model`*, budget confirmed first):** run triage on 2–3 real failing tasks with the Anthropic adapter. Confirm that replays run cleanly and that the pass rates match what the spike found. A person records the results in `docs/checkpoints.md`.
+    - The result and the fidelity check are stored in `triage_results`.
+    - The fidelity check passes for an unbiased `SimulatedPolicy` and warns for one whose replays are made to pass less often (`slow`).
+    - **Checkpoint A (*manual, `real_model`*, budget confirmed first):** run triage and the fidelity check on 2–3 real failing tasks with the Anthropic adapter. Confirm that replays run cleanly, that the pass rates match what the spike found, and whether replays are biased (the spike's open question). A person records the results in `docs/checkpoints.md`.
 16. **Interventions:** `resample` (same model), `policy` (stronger model) and `context` (the pruning rule in design.md). Each one is its own commit.
     *Done when:*
     - `resample` with `ScriptedModel` is equivalent to the no-change replay (I3).
@@ -242,7 +248,8 @@ A throwaway experiment that tests the core assumptions before anything is built.
     - Search only over steps where the model chose an action.
     - A step counts as recoverable if any of its K rollouts passes. The remaining rollouts at a step are cancelled once one passes.
     - Probe results are reused for the same step and intervention.
-    - After converging, re-probe the step before the critical one and the critical step. If the drop isn't clean, report the curve.
+    - After converging, re-probe the step before the critical one and the critical step with all K rollouts.
+    - The result is the curve over the probed steps. It names a critical step only when the drop is clean; a flat curve is reported as "no critical step found".
     - Stop at the token budget.
 
     *Done when:*
@@ -251,6 +258,7 @@ A throwaway experiment that tests the core assumptions before anything is built.
     - The number of probes is at most ⌈log₂ N⌉ plus the re-probes.
     - Cancellation after a pass and probe reuse are both tested.
     - Running out of budget returns a partial result marked as incomplete.
+    - A run that fails from every probed step is reported as "no critical step found", not as step 1.
     - **Statistical test (`slow`):** over 300 `SimulatedPolicy` tasks, with the critical step placed at random and pass rates before it between 20% and 80%, top-1 accuracy is ≥ 90% and the average distance from the true step is ≤ 0.5.
 19. **Explanation.**
     - Diff the original action at *k\** against the actions of the rollouts that passed.
@@ -261,7 +269,7 @@ A throwaway experiment that tests the core assumptions before anything is built.
     - On fixture runs, the diff shows the original action and each distinct passing action, with duplicates grouped.
     - The context ablation reports a rescue on a task with an injected distractor, and no rescue on a control task without one.
     - Curves built to be sharp or gradual are labelled correctly.
-20. **`localize` and `show` commands,** with human-readable output and `--json` output.
+20. **`localize` and `show` commands,** with human-readable output and `--json` output. The curve is shown first, with the fidelity check's result next to it.
     - `localize --estimate` predicts the token use without spending any.
     - The output reports tokens spent, the cache hit rate and the disk used.
 
