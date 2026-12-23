@@ -1,0 +1,5 @@
+{
+  "id": "fix-auth",
+  "prompt": "Fix the race.",
+  "workspace": "repo"
+}

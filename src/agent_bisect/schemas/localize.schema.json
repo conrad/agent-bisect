@@ -1,0 +1,108 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent-bisect.local/schemas/localize.schema.json",
+  "title": "agent-bisect localize --json output",
+  "type": "object",
+  "required": ["schema_version", "source_run_id", "total_steps", "triage", "fidelity", "method", "curve", "critical_step", "shape", "explanation", "cost", "complete"],
+  "additionalProperties": false,
+  "$defs": {
+    "rate": {
+      "type": "object",
+      "required": ["rollouts", "passes"],
+      "additionalProperties": false,
+      "properties": {
+        "rollouts": {"type": "integer", "minimum": 0},
+        "passes": {"type": "integer", "minimum": 0}
+      }
+    },
+    "action": {
+      "type": "object",
+      "description": "A model-chosen action, as stored in steps.action_payload.",
+      "required": ["tool", "input"],
+      "properties": {
+        "tool": {"type": "string"},
+        "input": {"type": "object"},
+        "text": {"type": "string"}
+      }
+    }
+  },
+  "properties": {
+    "schema_version": {"const": 1},
+    "source_run_id": {"type": "string", "minLength": 1},
+    "total_steps": {"type": "integer", "minimum": 0},
+    "triage": {"$ref": "#/$defs/rate", "description": "Fresh reruns from step 0."},
+    "fidelity": {
+      "description": "Replays from the first step compared with fresh reruns. Null if not run.",
+      "oneOf": [
+        {"type": "null"},
+        {
+          "type": "object",
+          "required": ["replays", "p_value", "ok"],
+          "additionalProperties": false,
+          "properties": {
+            "replays": {"$ref": "#/$defs/rate"},
+            "p_value": {"type": "number", "minimum": 0, "maximum": 1},
+            "ok": {"type": "boolean"}
+          }
+        }
+      ]
+    },
+    "method": {"enum": ["not_reproducible", "same_model", "stronger_model"]},
+    "curve": {
+      "type": "array",
+      "description": "Pass rate at each probed step, in step order. The main result.",
+      "items": {
+        "type": "object",
+        "required": ["step", "rollouts", "passes", "lower_bound"],
+        "additionalProperties": false,
+        "properties": {
+          "step": {"type": "integer", "minimum": 1},
+          "rollouts": {"type": "integer", "minimum": 0},
+          "passes": {"type": "integer", "minimum": 0},
+          "lower_bound": {"type": "boolean", "description": "True if rollouts were cancelled after a pass."}
+        }
+      }
+    },
+    "critical_step": {"type": ["integer", "null"], "minimum": 1, "description": "Null when the curve has no clean drop."},
+    "shape": {"enum": ["cliff", "gradual", "flat", null]},
+    "explanation": {
+      "oneOf": [
+        {"type": "null"},
+        {
+          "type": "object",
+          "required": ["original_action", "passing_actions", "context_ablation"],
+          "additionalProperties": false,
+          "properties": {
+            "original_action": {"$ref": "#/$defs/action"},
+            "passing_actions": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "required": ["action", "count"],
+                "additionalProperties": false,
+                "properties": {
+                  "action": {"$ref": "#/$defs/action"},
+                  "count": {"type": "integer", "minimum": 1}
+                }
+              }
+            },
+            "context_ablation": {"oneOf": [{"type": "null"}, {"$ref": "#/$defs/rate"}]}
+          }
+        }
+      ]
+    },
+    "cost": {
+      "type": "object",
+      "required": ["rollouts", "input_tokens", "output_tokens", "cache_read_tokens", "disk_bytes"],
+      "additionalProperties": false,
+      "properties": {
+        "rollouts": {"type": "integer", "minimum": 0},
+        "input_tokens": {"type": "integer", "minimum": 0},
+        "output_tokens": {"type": "integer", "minimum": 0},
+        "cache_read_tokens": {"type": "integer", "minimum": 0},
+        "disk_bytes": {"type": "integer", "minimum": 0}
+      }
+    },
+    "complete": {"type": "boolean", "description": "False if the token budget ran out before the search finished."}
+  }
+}

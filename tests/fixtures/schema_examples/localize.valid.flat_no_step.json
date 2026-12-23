@@ -1,0 +1,30 @@
+{
+  "schema_version": 1,
+  "source_run_id": "run_01J9",
+  "total_steps": 42,
+  "triage": {
+    "rollouts": 8,
+    "passes": 3
+  },
+  "fidelity": null,
+  "method": "same_model",
+  "curve": [
+    {
+      "step": 6,
+      "rollouts": 8,
+      "passes": 0,
+      "lower_bound": false
+    }
+  ],
+  "critical_step": null,
+  "shape": "flat",
+  "explanation": null,
+  "cost": {
+    "rollouts": 41,
+    "input_tokens": 14200000,
+    "output_tokens": 210000,
+    "cache_read_tokens": 11800000,
+    "disk_bytes": 52000000
+  },
+  "complete": false
+}

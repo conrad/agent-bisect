@@ -1,0 +1,19 @@
+{
+  "id": "fix_auth.race-2",
+  "prompt": "Fix the race.",
+  "system": "You are careful.",
+  "workspace": "repo",
+  "oracle": {
+    "command": [
+      "pytest",
+      "-q"
+    ],
+    "timeout_s": 120,
+    "junit_xml": "report.xml"
+  },
+  "limits": {
+    "max_steps": 60,
+    "max_tokens": 2000000
+  },
+  "network": false
+}

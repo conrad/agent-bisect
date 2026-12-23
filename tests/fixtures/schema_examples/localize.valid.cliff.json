@@ -1,0 +1,79 @@
+{
+  "schema_version": 1,
+  "source_run_id": "run_01J9",
+  "total_steps": 42,
+  "triage": {
+    "rollouts": 8,
+    "passes": 3
+  },
+  "fidelity": {
+    "replays": {
+      "rollouts": 8,
+      "passes": 3
+    },
+    "p_value": 1.0,
+    "ok": true
+  },
+  "method": "same_model",
+  "curve": [
+    {
+      "step": 1,
+      "rollouts": 8,
+      "passes": 3,
+      "lower_bound": false
+    },
+    {
+      "step": 21,
+      "rollouts": 1,
+      "passes": 1,
+      "lower_bound": true
+    },
+    {
+      "step": 37,
+      "rollouts": 8,
+      "passes": 2,
+      "lower_bound": false
+    },
+    {
+      "step": 38,
+      "rollouts": 8,
+      "passes": 0,
+      "lower_bound": false
+    }
+  ],
+  "critical_step": 38,
+  "shape": "cliff",
+  "explanation": {
+    "original_action": {
+      "tool": "write_file",
+      "input": {
+        "path": "src/auth/session.py",
+        "content": "..."
+      }
+    },
+    "passing_actions": [
+      {
+        "action": {
+          "tool": "write_file",
+          "input": {
+            "path": "src/auth/lock.py",
+            "content": "..."
+          }
+        },
+        "count": 8
+      }
+    ],
+    "context_ablation": {
+      "rollouts": 8,
+      "passes": 6
+    }
+  },
+  "cost": {
+    "rollouts": 41,
+    "input_tokens": 14200000,
+    "output_tokens": 210000,
+    "cache_read_tokens": 11800000,
+    "disk_bytes": 52000000
+  },
+  "complete": true
+}

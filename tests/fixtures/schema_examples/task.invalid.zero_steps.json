@@ -1,0 +1,8 @@
+{
+  "id": "fix-auth",
+  "prompt": "Fix the race.",
+  "workspace": "repo",
+  "limits": {
+    "max_steps": 0
+  }
+}

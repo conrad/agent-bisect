@@ -1,0 +1,47 @@
+{
+  "schema_version": 1,
+  "source_run_id": "run_01J9",
+  "task": {
+    "id": "fix_auth.race-2",
+    "prompt": "Fix the race.",
+    "system": "You are careful.",
+    "workspace": "repo",
+    "oracle": {
+      "command": [
+        "pytest",
+        "-q"
+      ],
+      "timeout_s": 120,
+      "junit_xml": "report.xml"
+    },
+    "limits": {
+      "max_steps": 60,
+      "max_tokens": 2000000
+    },
+    "network": false
+  },
+  "step": 38,
+  "state_tree_sha": "4b825dc642cb6eb9a060e54bf8d69288fbe4904b",
+  "system": "You are careful.",
+  "messages": [],
+  "bad_action": {
+    "tool": "write_file",
+    "input": {
+      "path": "src/auth/session.py",
+      "content": "..."
+    }
+  },
+  "passing_actions": [
+    {
+      "tool": "write_file",
+      "input": {
+        "path": "src/auth/lock.py",
+        "content": "..."
+      }
+    }
+  ],
+  "baseline": {
+    "rollouts": 8,
+    "passes": 0
+  }
+}

@@ -1,0 +1,7 @@
+{
+  "id": "sample-wordstats",
+  "prompt": "The tests in tests/test_wordstats.py fail. Fix wordstats.py so they pass. Don't change the tests.",
+  "workspace": "workspace",
+  "oracle": {"command": ["python", "-m", "pytest", "-q", "-p", "no:cacheprovider"], "timeout_s": 60},
+  "limits": {"max_steps": 20, "max_tokens": 200000}
+}

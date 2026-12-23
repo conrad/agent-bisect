@@ -63,7 +63,7 @@ A throwaway experiment that tests the core assumptions before anything is built.
 ## Milestone 0: Skeleton
 
 - [x] 0: Project scaffold
-- [ ] 1: Interfaces, schemas and shared test fixtures
+- [x] 1: Interfaces, schemas and shared test fixtures
 
 0. **Project scaffold.**
    - Set up `uv init` with the package `agent_bisect` and a `mise.toml` pinning Python 3.14.
