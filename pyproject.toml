@@ -35,6 +35,7 @@ dev = [
 testpaths = ["tests"]
 norecursedirs = ["tests/fixtures/sample_task"]
 addopts = ["--strict-markers", "--disable-socket", "-p", "pytester"]
+filterwarnings = ["error::ResourceWarning", "error::pytest.PytestUnraisableExceptionWarning"]
 markers = [
     "e2e: runs the actual CLI commands on fixture tasks",
     "slow: statistical tests over many seeds (skipped unless selected with -m)",
