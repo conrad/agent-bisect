@@ -89,7 +89,7 @@ A throwaway experiment that tests the core assumptions before anything is built.
 ## Milestone 1: Storage and snapshots
 
 - [x] 2: SQLite schema and migrations
-- [ ] 3: Content-addressed blob store
+- [x] 3: Content-addressed blob store
 - [ ] 4: Tree snapshotter
 - [ ] 5: Tree mounter
 
