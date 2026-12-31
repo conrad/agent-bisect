@@ -91,7 +91,7 @@ A throwaway experiment that tests the core assumptions before anything is built.
 - [x] 2: SQLite schema and migrations
 - [x] 3: Content-addressed blob store
 - [x] 4: Tree snapshotter
-- [ ] 5: Tree mounter
+- [x] 5: Tree mounter
 
 2. **SQLite schema and migrations.** Use the spec §3 DDL with these changes:
    - `runs` gets `parent_run_id` and `replay_from_step`, so replays are runs too.

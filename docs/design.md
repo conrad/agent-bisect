@@ -56,7 +56,7 @@ The [spike](spike.md) showed why the curve comes first: one real failure had a c
 | Model provider | Anthropic first, behind a provider-neutral `ModelClient`. |
 | Language and tooling | Python 3.14 (mise), uv, pytest, Hypothesis, ruff, pyright (strict). Confirmed. |
 | Running model-chosen commands | `bash` runs under macOS `sandbox-exec` with a deny-by-default profile. It can write only inside the sandbox directory, has no network unless the task allows it, and gets an environment with secrets removed (an allowlist of variables). Path checks alone only cover the file tools. |
-| Restoring workspaces for rollouts | Each snapshot is materialized once into a cache directory. Each rollout then gets an APFS clone of it (`cp -cR`), which is near-instant and uses no extra disk until files change. On filesystems without clones, it falls back to a plain copy. |
+| Restoring workspaces for rollouts | Each snapshot is materialized once into a cache directory, `.agent-bisect/trees/<sha>`. Each rollout then gets an APFS clone of it (`cp -cR`), which is near-instant and uses no extra disk until files change. On filesystems without clones, it falls back to a plain copy: `cp -c` does so itself, and if `cp -cR` fails anyway, the destination is emptied and `cp -R` is run. |
 | Platform | macOS first, because the sandbox and clones are macOS features. |
 | Disk use | A `gc` command removes old runs, unreferenced blobs, cached trees and unreachable git objects. `localize` reports the disk it used. |
 | Token cost | `localize --estimate` predicts token use from the recorded run before spending anything. Rollouts at a step stop once one passes. Probe results are reused. The cache hit rate is reported. |
