@@ -45,7 +45,7 @@ The [spike](spike.md) showed why the curve comes first: one real failure had a c
 
 | Topic | Decision |
 |---|---|
-| Snapshot storage | A dedicated `GIT_DIR` at `.agent-bisect/git` with `GIT_WORK_TREE` set to the workspace. A shadow `GIT_INDEX_FILE` alone would still write objects into the user's `.git`. |
+| Snapshot storage | A dedicated `GIT_DIR` at `.agent-bisect/git` with `GIT_WORK_TREE` set to the workspace. A shadow `GIT_INDEX_FILE` alone would still write objects into the user's `.git`. A snapshot holds every file and symlink, including those `.gitignore` excludes (so secrets such as `.env` reach the store), with exact bytes and the executable bit, and records empty directories as entries for git's empty tree. Entries named `.git` or `.agent-bisect` are left out at any depth; a FIFO, socket, device or unreadable entry makes the snapshot fail. git is given an explicit list of paths, never `git add -A`, which drops or misses some. |
 | File timestamps | Not restored, because git trees don't store them. Contents, paths and the executable bit are restored exactly. |
 | `post_state_sha` on steps that don't change files | Copied from the previous step. |
 | Determinism in tests | Tests run against a scripted or simulated model only. Real-model pass rates come from rollouts. |
