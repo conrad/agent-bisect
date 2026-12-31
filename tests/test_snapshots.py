@@ -9,14 +9,13 @@ import threading
 import time
 import unicodedata
 from collections.abc import Callable
-from dataclasses import dataclass
 from pathlib import Path
 
 import pytest
 from hypothesis import given, settings
-from hypothesis import strategies as st
 
 from agent_bisect.snapshots import Changes, SnapshotError, SnapshotStore
+from fixtures.trees import Node, build, describe, directories, nodes
 
 EMPTY_TREE = "4b825dc642cb6eb9a060e54bf8d69288fbee4904"
 NFC_NAME = unicodedata.normalize("NFC", "é.txt")
@@ -518,62 +517,6 @@ def test_directory_holding_only_excluded_entries_is_empty(ws: Path, store: Snaps
     assert tree_entries(store, store.snapshot(ws)) == {"sub": ("040000", EMPTY_TREE)}
 
 
-@dataclass(frozen=True)
-class File:
-    data: bytes
-    executable: bool
-
-
-# A file, a symlink (its target) or a directory.
-type Node = File | str | dict[str, Node]
-
-# Case, normalization and characters git or a shell might trip over.
-_names = st.text("abAB-._ ~\\\néÉ\u0301ß中😀\u200c", min_size=1, max_size=6).filter(
-    lambda name: name not in (".", "..")
-)
-
-
-def _fold(name: str) -> str:
-    """Names that fold alike would be one file on a case-insensitive filesystem."""
-    return unicodedata.normalize("NFD", unicodedata.normalize("NFD", name).casefold())
-
-
-def _directories(children: st.SearchStrategy[Node]) -> st.SearchStrategy[dict[str, Node]]:
-    pairs = st.lists(st.tuples(_names, children), max_size=4, unique_by=lambda p: _fold(p[0]))
-    return pairs.map(dict)
-
-
-_leaves: st.SearchStrategy[Node] = st.builds(File, st.binary(max_size=64), st.booleans()) | _names
-_nodes: st.SearchStrategy[Node] = st.recursive(
-    _leaves, lambda children: _leaves | _directories(children), max_leaves=10
-)
-
-
-def build(directory: Path, tree: dict[str, Node]) -> None:
-    for name, node in tree.items():
-        path = directory / name
-        if isinstance(node, File):
-            path.write_bytes(node.data)
-            path.chmod(0o755 if node.executable else 0o644)
-        elif isinstance(node, str):
-            os.symlink(node, path)
-        else:
-            path.mkdir()
-            build(path, node)
-
-
-def describe(directory: Path) -> dict[str, Node]:
-    tree: dict[str, Node] = {}
-    for path in directory.iterdir():
-        if path.is_symlink():
-            tree[path.name] = os.readlink(path)
-        elif path.is_dir():
-            tree[path.name] = describe(path)
-        else:
-            tree[path.name] = File(path.read_bytes(), bool(path.stat().st_mode & 0o100))
-    return tree
-
-
 def rebuild(store: SnapshotStore, sha: str, directory: Path) -> None:
     """A test-only restore, to show the store holds what `mount` will need."""
     # ls-tree lists a directory before what's in it.
@@ -589,7 +532,7 @@ def rebuild(store: SnapshotStore, sha: str, directory: Path) -> None:
 
 
 @settings(deadline=None, max_examples=50)
-@given(tree=_directories(_nodes))
+@given(tree=directories(nodes))
 def test_any_tree_can_be_rebuilt_from_its_snapshot(tree: dict[str, Node]) -> None:
     with tempfile.TemporaryDirectory() as directory:
         original, copy = Path(directory) / "original", Path(directory) / "copy"

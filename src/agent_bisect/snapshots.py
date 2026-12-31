@@ -125,6 +125,31 @@ class SnapshotStore:
             by_status[status].append(os.fsdecode(path))
         return Changes(tuple(sorted(added)), tuple(sorted(modified)), tuple(sorted(deleted)))
 
+    def export(self, tree_sha: str, directory: Path | str) -> None:
+        """Write snapshot `tree_sha` into `directory`, which must exist and be empty."""
+        if not _SHA1_HEX.fullmatch(tree_sha):
+            raise SnapshotError(f"not a tree SHA: {tree_sha!r}")
+        if not self._exists():
+            raise SnapshotError(f"no snapshot store at {self.git_dir}")
+        root = Path(directory).resolve()
+        index = self.git_dir / "tmp" / uuid.uuid4().hex
+        git = partial(_git, cwd=root, git_dir=self.git_dir, work_tree=root, index=index)
+        try:
+            # First, as git refuses a tree with paths that would leave the directory.
+            git("read-tree", tree_sha)
+            # `checkout-index` drops empty directories, so make them all here, parents first.
+            # One that exists already is another name the filesystem takes for the same one.
+            for record in git("ls-tree", "-r", "-t", "-z", tree_sha).split(b"\0")[:-1]:
+                info, path = record.split(b"\t", 1)
+                if info.startswith(b"040000 "):
+                    os.mkdir(os.path.join(os.fsencode(root), path))
+            # Without `-f`, files whose names collide are an error too.
+            git("checkout-index", "-a")
+        except OSError as error:
+            raise SnapshotError(f"can't export {tree_sha} to {directory}: {error}") from error
+        finally:
+            index.unlink(missing_ok=True)
+
     def _exists(self) -> bool:
         return (self.git_dir / "HEAD").is_file()
 
