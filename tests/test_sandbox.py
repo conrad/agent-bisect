@@ -464,6 +464,69 @@ def test_deleting_the_temp_directory_has_a_time_limit(
 # --- What is refused -------------------------------------------------------------
 
 
+# --- Access to the workspace -----------------------------------------------------
+
+
+@pytest.mark.parametrize("locked", [False, True], ids=["unlocked", "locked"])
+@pytest.mark.parametrize("mode", [0o000, 0o644, 0o500, 0o250])
+def test_the_owner_gets_the_workspace_back(
+    recorder: Recorder, root: Path, home: Path, mode: int, locked: bool
+) -> None:
+    def command(call: Call) -> ProcessResult:
+        root.chmod(mode)
+        if locked:
+            os.chflags(root, stat.UF_IMMUTABLE)
+        return OK
+
+    recorder.command = command
+
+    CommandSandbox(home=home).run(["/bin/ls"], root)
+
+    info = root.stat()
+    assert stat.S_IMODE(info.st_mode) == mode | stat.S_IRWXU
+    assert not info.st_flags & stat.UF_IMMUTABLE
+
+
+def test_the_owner_gets_the_workspace_back_after_an_interrupt(
+    recorder: Recorder, root: Path, home: Path
+) -> None:
+    def command(call: Call) -> ProcessResult:
+        root.chmod(0)
+        raise KeyboardInterrupt
+
+    recorder.command = command
+
+    with pytest.raises(KeyboardInterrupt):
+        CommandSandbox(home=home).run(["/bin/ls"], root)
+    assert stat.S_IMODE(root.stat().st_mode) == stat.S_IRWXU
+
+
+def test_a_workspace_that_cannot_be_given_back_keeps_the_result(
+    recorder: Recorder, root: Path, home: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    def command(call: Call) -> ProcessResult:
+        root.rmdir()
+        return OK
+
+    recorder.command = command
+
+    assert CommandSandbox(home=home).run(["/bin/ls"], root).process == OK
+    assert "workspace" in caplog.text
+
+
+def test_a_workspace_that_cannot_be_entered_raises(root: Path, home: Path) -> None:
+    # Nothing is run: starting a process there fails first.
+    root.chmod(0o600)
+    try:
+        with pytest.raises(SandboxError, match="Permission denied"):
+            CommandSandbox(home=home).run(["/bin/ls"], root)
+    finally:
+        root.chmod(0o700)
+
+
+# --- Refused folders -------------------------------------------------------------
+
+
 @pytest.mark.parametrize("where", ["home", "parent", "root", "file", "missing", "link"])
 def test_refused_workspaces(
     recorder: Recorder, root: Path, home: Path, tmp_path: Path, where: str

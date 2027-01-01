@@ -193,13 +193,16 @@ class CommandSandbox:
             for name, path in params.items():
                 sandboxed += ["-D", f"{name}={path}"]
             self._check_start(sandboxed, workspace, env)
-            process = run_process(
-                [*sandboxed, *argv],
-                cwd=workspace,
-                env=env,
-                timeout_s=self._timeout_s,
-                max_output_bytes=self._max_output_bytes,
-            )
+            try:
+                process = run_process(
+                    [*sandboxed, *argv],
+                    cwd=workspace,
+                    env=env,
+                    timeout_s=self._timeout_s,
+                    max_output_bytes=self._max_output_bytes,
+                )
+            finally:
+                _give_back(workspace)
         finally:
             _delete_tree(temp_dir)
         return SandboxResult(process, temp_dir)
@@ -213,18 +216,40 @@ class CommandSandbox:
     def _check_start(self, sandboxed: list[str], cwd: Path, env: dict[str, str]) -> None:
         # `sandbox-exec` exits 71 when it can't start, and so can a command. Running
         # something that can't fail first tells the two apart.
-        check = run_process(
-            [*sandboxed, "/usr/bin/true"],
-            cwd=cwd,
-            env=env,
-            timeout_s=_START_TIMEOUT_S,
-            max_output_bytes=MAX_OUTPUT_BYTES,
-        )
+        try:
+            check = run_process(
+                [*sandboxed, "/usr/bin/true"],
+                cwd=cwd,
+                env=env,
+                timeout_s=_START_TIMEOUT_S,
+                max_output_bytes=MAX_OUTPUT_BYTES,
+            )
+        except OSError as error:
+            # Such as a workspace that can't be entered.
+            raise SandboxError(f"sandbox-exec couldn't be run in {cwd}: {error}") from error
         if check.exit_code != 0:
             message = (check.head + check.tail).decode(errors="replace").strip()
             raise SandboxError(
                 f"sandbox-exec couldn't start the sandbox (exit {check.exit_code}): {message}"
             )
+
+
+def _give_back(workspace: Path) -> None:
+    """Give the owner back access to the workspace folder, if a command took it away.
+
+    After a `chmod 644 .`, say, no later command could start there, not even one to undo it.
+    Snapshots don't record a folder's mode, so a replay doesn't see the difference. A failure
+    is only logged, to keep the command's result.
+    """
+    try:
+        info = workspace.stat()
+        if info.st_mode & stat.S_IRWXU == stat.S_IRWXU:
+            return
+        if info.st_flags & _LOCK_FLAGS:
+            os.chflags(workspace, info.st_flags & ~_LOCK_FLAGS)
+        os.chmod(workspace, stat.S_IMODE(info.st_mode) | stat.S_IRWXU)
+    except OSError as error:
+        _log.warning("couldn't restore access to the workspace %s: %s", workspace, error)
 
 
 def _delete_tree(top: Path) -> None:

@@ -244,6 +244,41 @@ def test_only_whole_path_components_are_replaced(fake: Fake, root: Path) -> None
     assert run(root).content == f"{text}[exit code: 0]"
 
 
+@pytest.mark.parametrize(
+    "before",
+    [
+        "-I",
+        "cc -L",
+        "--sysroot",
+        "cc\\n-I",
+        "'first\\n",
+        "see a/b\\t",
+        "b'\\x00",
+        "\x1b[1m",
+        "src/\x1b[38;5;1m",
+        "\\033[1m",
+        "\\x1b[0;31m",
+        "\\u001b[1m",
+    ],
+)
+def test_a_path_right_after_a_flag_or_an_escape_is_replaced(
+    fake: Fake, root: Path, before: str
+) -> None:
+    fake.command = lambda cwd, temp: finished(f"{before}{cwd}/a {before}{temp}/x\n".encode())
+
+    assert run(root).content == f"{before}./a {before}$TMPDIR/x\n[exit code: 0]"
+
+
+@pytest.mark.parametrize(
+    "before", ["backup", "dist/m", "/backup-I", "my-I", "/a/-I", "C:\\new", "[1m"]
+)
+def test_a_path_that_ends_a_longer_one_is_kept(fake: Fake, root: Path, before: str) -> None:
+    text = f"{before}{root}/a\n"
+    fake.command = answering(finished(text.encode()))
+
+    assert run(root).content == f"{text}[exit code: 0]"
+
+
 def test_both_ends_of_truncated_output_are_cleaned(fake: Fake, root: Path) -> None:
     fake.command = lambda cwd, _: ProcessResult(
         0, f"{cwd}/a\n".encode(), f"{cwd}/z\n".encode(), 10_000, timed_out=False

@@ -148,6 +148,12 @@ def test_cannot_write_to_the_real_home(box: Box) -> None:
         target.unlink(missing_ok=True)
 
 
+def test_a_command_cannot_shut_later_ones_out_of_the_workspace(box: Box) -> None:
+    assert "shut" in box.sh("chmod 000 . && echo shut")
+
+    assert "still-here" in box.sh("echo still-here > file && cat file")
+
+
 def test_cannot_replace_the_workspace_or_temp(box: Box) -> None:
     # A link in the workspace's place would give the next command whatever it points to.
     output = box.sh(
