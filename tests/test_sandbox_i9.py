@@ -518,6 +518,28 @@ def test_pytest_on_the_sample_task(workspace: Path) -> None:
     assert str(workspace) not in before.content
 
 
+MULTIPROCESSING = """
+import multiprocessing
+from concurrent.futures import ProcessPoolExecutor
+
+if __name__ == "__main__":
+    with multiprocessing.Lock():
+        queue = multiprocessing.Queue()
+    queue.put("queued")
+    print(queue.get(timeout=30))
+    with multiprocessing.Pool(2) as pool:
+        print(pool.map_async(abs, [-1, -2]).get(timeout=30))
+    with ProcessPoolExecutor(2) as executor:
+        print(list(executor.map(abs, [-3], timeout=30)))
+"""
+
+
+def test_multiprocessing_locks_queues_and_pools(workspace: Path) -> None:
+    (workspace / "parallel.py").write_text(MULTIPROCESSING)
+
+    assert exit_zero(workspace, "python parallel.py") == "queued\n[1, 2]\n[3]\n"
+
+
 def test_pytest_with_temp_files_and_subprocesses(workspace: Path) -> None:
     (workspace / "tests" / "test_extra.py").write_text(
         "import subprocess, sys\n"

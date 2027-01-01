@@ -4,7 +4,9 @@ These tests don't need the sandbox to start, so they run anywhere on macOS. What
 profile really blocks is in `test_sandbox_i9.py`.
 """
 
+import logging
 import os
+import shutil
 import stat
 import subprocess
 import sys
@@ -143,6 +145,13 @@ def test_network_rules_only_when_allowed(
             assert (rule in call.profile) is network, rule
 
 
+def test_the_profile_allows_semaphores(recorder: Recorder, root: Path, home: Path) -> None:
+    # `multiprocessing` makes its locks, queues and pools from them.
+    CommandSandbox(home=home).run(["/bin/ls"], root)
+
+    assert "(allow ipc-posix-sem)" in recorder.calls[-1].profile
+
+
 @pytest.mark.parametrize("network", [False, True])
 def test_the_profile_compiles(
     monkeypatch: pytest.MonkeyPatch, root: Path, home: Path, network: bool
@@ -271,6 +280,136 @@ def test_the_temp_directory_is_deleted_after_a_command_locked_parts_of_it(
         assert (outside / "kept").exists()
     finally:
         outside.chmod(0o700)
+
+
+def test_the_temp_directory_is_deleted_however_deep_a_command_nests_it(
+    recorder: Recorder, root: Path, home: Path
+) -> None:
+    def command(call: Call) -> ProcessResult:
+        # Past the longest path the system takes, so each level is made from the last.
+        folder = os.open(call.env["TMPDIR"], os.O_RDONLY)
+        for _ in range(12):
+            os.mkdir("d" * 100, dir_fd=folder)
+            inner = os.open("d" * 100, os.O_RDONLY, dir_fd=folder)
+            os.close(folder)
+            folder = inner
+        os.close(os.open("file", os.O_WRONLY | os.O_CREAT, dir_fd=folder))
+        os.close(folder)
+        return OK
+
+    recorder.command = command
+
+    result = CommandSandbox(home=home).run(["/bin/ls"], root)
+
+    assert result.process == OK
+    assert not result.temp_dir.exists()
+
+
+def test_the_temp_directory_is_deleted_after_a_command_locked_nested_directories(
+    recorder: Recorder, root: Path, home: Path
+) -> None:
+    def command(call: Call) -> ProcessResult:
+        folders = [Path(call.env["TMPDIR"])]
+        for name in ("a", "b", "c"):
+            folders.append(folders[-1] / name)
+            folders[-1].mkdir()
+            (folders[-1] / "file").write_text("x")
+        for folder in reversed(folders[1:]):
+            os.chflags(folder, stat.UF_IMMUTABLE)
+        return OK
+
+    recorder.command = command
+
+    result = CommandSandbox(home=home).run(["/bin/ls"], root)
+
+    assert not result.temp_dir.exists()
+
+
+@pytest.mark.parametrize("ending", ["success", "error"])
+def test_what_cannot_be_deleted_is_logged_and_the_outcome_kept(
+    recorder: Recorder, root: Path, home: Path, caplog: pytest.LogCaptureFixture, ending: str
+) -> None:
+    def command(call: Call) -> ProcessResult:
+        temp = Path(call.env["TMPDIR"])
+        (temp / "folder").mkdir()
+        (temp / "folder" / "stuck").write_text("x")
+        (temp / "other").write_text("x")
+        # An access list that stops even the owner, and that the cleanup doesn't remove.
+        deny = ["/bin/chmod", "+a", "everyone deny delete", str(temp / "folder" / "stuck")]
+        subprocess.run(deny, check=True, timeout=30)
+        if ending == "error":
+            raise KeyboardInterrupt
+        return OK
+
+    recorder.command = command
+    try:
+        if ending == "error":
+            with pytest.raises(KeyboardInterrupt):
+                CommandSandbox(home=home).run(["/bin/ls"], root)
+        else:
+            assert CommandSandbox(home=home).run(["/bin/ls"], root).process == OK
+
+        temp = Path(recorder.calls[0].env["TMPDIR"])
+        assert [p.name for p in temp.rglob("*") if p.is_file()] == ["stuck"]
+        assert [record.levelno for record in caplog.records] == [logging.WARNING]
+        assert str(temp) in caplog.text
+    finally:
+        left = recorder.calls[0].env["TMPDIR"]
+        subprocess.run(["/bin/chmod", "-R", "-N", left], check=False, timeout=30)
+        shutil.rmtree(left, ignore_errors=True)
+
+
+@pytest.mark.parametrize("times", [1, 1000])
+def test_files_that_appear_while_the_temp_directory_is_deleted(
+    recorder: Recorder,
+    root: Path,
+    home: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+    times: int,
+) -> None:
+    rmdir = os.rmdir
+    made: list[Path] = []
+
+    # Stands in for a process that left the group, and writes just before the last step.
+    def busy_rmdir(path: str | Path, *, dir_fd: int | None = None) -> None:
+        if str(path) == recorder.calls[0].env["TMPDIR"] and len(made) < times:
+            made.append(Path(path, f"late{len(made)}"))
+            made[-1].write_text("x")
+        rmdir(path, dir_fd=dir_fd)
+
+    try:
+        with monkeypatch.context() as patch:
+            patch.setattr(os, "rmdir", busy_rmdir)
+            result = CommandSandbox(home=home).run(["/bin/ls"], root)
+
+        assert result.process == OK
+        assert result.temp_dir.exists() is (times > 1)
+        assert bool(caplog.records) is (times > 1)
+        assert len(made) < 10
+    finally:
+        shutil.rmtree(recorder.calls[0].env["TMPDIR"], ignore_errors=True)
+
+
+def test_files_that_vanish_while_the_temp_directory_is_deleted(
+    recorder: Recorder, root: Path, home: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    unlink = os.unlink
+
+    def late_unlink(path: str, *, dir_fd: int | None = None) -> None:
+        unlink(path, dir_fd=dir_fd)
+        unlink(path, dir_fd=dir_fd)  # as if someone else had just deleted it
+
+    def command(call: Call) -> ProcessResult:
+        Path(call.env["TMPDIR"], "file").write_text("x")
+        return OK
+
+    recorder.command = command
+    with monkeypatch.context() as patch:
+        patch.setattr(os, "unlink", late_unlink)
+        result = CommandSandbox(home=home).run(["/bin/ls"], root)
+
+    assert not result.temp_dir.exists()
 
 
 # --- What is refused -------------------------------------------------------------

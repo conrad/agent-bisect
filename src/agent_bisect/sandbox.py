@@ -6,17 +6,19 @@ two. It inherits no environment variable. Nothing here can run a command unsandb
 the sandbox won't start, `SandboxError` is raised.
 
 `HOME` and `TMPDIR` are one directory, new for each command and deleted after it. Snapshots
-don't include it, so anything a command kept there would be missing from a replay.
+don't include it, so anything a command kept there would be missing from a replay. What can't
+be deleted is left behind with a warning, so that the command's result isn't lost.
 
 `system.sb` and the names in the profile are Apple's private interface, so a macOS update
 can change them. `tests/test_sandbox_i9.py` shows whether they still hold.
 """
 
+import logging
 import os
-import shutil
 import stat
 import sys
 import tempfile
+import uuid
 from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
@@ -30,6 +32,10 @@ _SANDBOX_EXEC = "/usr/bin/sandbox-exec"
 _SYSTEM_PATH = "/usr/bin:/bin:/usr/sbin:/sbin"
 _START_TIMEOUT_S = 30.0
 _LOCK_FLAGS = stat.UF_IMMUTABLE | stat.UF_APPEND | stat.UF_NOUNLINK
+_DELETE_TRIES = 3
+_OPEN_FOLDER = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
+
+_log = logging.getLogger(__name__)
 
 # The last matching rule wins, so the order matters. Paths are only ever `(param ...)`:
 # pasted into the text, a quote in one could add rules.
@@ -48,6 +54,8 @@ _PROFILE = """
 (allow process-fork)
 (allow signal (target same-sandbox))
 (allow process-info* (target same-sandbox))
+; Python's `multiprocessing` locks, queues and pools are named semaphores.
+(allow ipc-posix-sem)
 
 (allow sysctl-read)
 ; Another process's arguments and environment, which may hold an API key.
@@ -216,15 +224,70 @@ class CommandSandbox:
 
 
 def _delete_tree(top: Path) -> None:
-    """Delete `top`, even where a command locked parts of it. No link is followed."""
-    pending = [str(top)]
-    while pending:
-        path = pending.pop()
-        info = os.lstat(path)
-        if info.st_flags & _LOCK_FLAGS:
-            os.chflags(path, info.st_flags & ~_LOCK_FLAGS, follow_symlinks=False)
-        if stat.S_ISDIR(info.st_mode):
-            os.chmod(path, stat.S_IRWXU, follow_symlinks=False)
-            with os.scandir(path) as entries:
-                pending.extend(entry.path for entry in entries)
-    shutil.rmtree(top)
+    """Delete `top`, whatever a command left in it. No link is followed.
+
+    What can't be deleted is left behind and logged. Raising would throw away the command's
+    result, or replace the exception that's already on its way.
+    """
+    errors: list[OSError] = []
+    # More than once, in case something appears while the tree is being deleted.
+    for _ in range(_DELETE_TRIES):
+        errors = _try_delete_tree(top)
+        if not os.path.lexists(top):
+            return
+    _log.warning("couldn't delete the temp directory %s: %s", top, errors[:3])
+
+
+def _try_delete_tree(top: Path) -> list[OSError]:
+    """Go over `top` once, deleting all that can be. Returns what went wrong."""
+    try:
+        _unlock(str(top), str(top))
+        top_fd = os.open(top, _OPEN_FOLDER)
+    except OSError as error:
+        return [error]
+    errors: list[OSError] = []
+    # Each folder found is moved to sit directly in `top`, so that however deep a command
+    # nested it, no path gets too long. Names are looked up from an open folder, so that a
+    # link put in a folder's place leads nowhere.
+    pending = ["."]
+    try:
+        while pending:
+            name = pending.pop()
+            try:
+                folder_fd = os.open(name, _OPEN_FOLDER, dir_fd=top_fd)
+                try:
+                    for entry in os.listdir(folder_fd):
+                        try:
+                            if _unlock(entry, str(top / name / entry), dir_fd=folder_fd):
+                                moved = uuid.uuid4().hex
+                                os.rename(entry, moved, src_dir_fd=folder_fd, dst_dir_fd=top_fd)
+                                pending.append(moved)
+                            else:
+                                os.unlink(entry, dir_fd=folder_fd)
+                        except OSError as error:
+                            errors.append(error)
+                finally:
+                    os.close(folder_fd)
+                if name != ".":
+                    os.rmdir(name, dir_fd=top_fd)
+            except OSError as error:
+                errors.append(error)
+        os.rmdir(top)
+    except OSError as error:
+        errors.append(error)
+    finally:
+        os.close(top_fd)
+    return errors
+
+
+def _unlock(name: str, path: str, *, dir_fd: int | None = None) -> bool:
+    """Take away what a command set to stop a deletion. True if `name` is a folder."""
+    info = os.stat(name, dir_fd=dir_fd, follow_symlinks=False)
+    if info.st_flags & _LOCK_FLAGS:
+        # `chflags` can't start from an open folder, so it needs `path`. A link swapped in
+        # along it meanwhile would be followed, and could only lose its target these flags.
+        os.chflags(path, info.st_flags & ~_LOCK_FLAGS, follow_symlinks=False)
+    if not stat.S_ISDIR(info.st_mode):
+        return False
+    os.chmod(name, stat.S_IRWXU, dir_fd=dir_fd, follow_symlinks=False)
+    return True
