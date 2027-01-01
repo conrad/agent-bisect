@@ -139,7 +139,7 @@ A throwaway experiment that tests the core assumptions before anything is built.
 
 - [x] 6: Repository layer
 - [x] 7: Test models
-- [ ] 8: File tools
+- [x] 8: File tools
 - [ ] 9: Command sandbox and the `bash` tool
 - [ ] 10: Agent loop
 - [ ] 11: Oracle runner
