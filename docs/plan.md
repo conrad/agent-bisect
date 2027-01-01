@@ -138,7 +138,7 @@ A throwaway experiment that tests the core assumptions before anything is built.
 ## Milestone 2: Harness and recording (`run`, `list`)
 
 - [x] 6: Repository layer
-- [ ] 7: Test models
+- [x] 7: Test models
 - [ ] 8: File tools
 - [ ] 9: Command sandbox and the `bash` tool
 - [ ] 10: Agent loop
