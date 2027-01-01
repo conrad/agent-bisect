@@ -96,7 +96,7 @@ def run_agent(agent: Agent, task: AgentTask, stores: Stores) -> RunResult:
     """
     tools = _check(agent, task)
     snapshots = stores.mounter.store
-    with _exit_on_sigterm():
+    with exit_on_sigterm():
         initial = snapshots.snapshot(task.workspace)
         with sandbox_dir(task.workspace) as root:
             stores.mounter.mount(initial, root)
@@ -283,7 +283,7 @@ def _encode_messages(messages: Sequence[Message]) -> bytes:
 
 
 @contextmanager
-def _exit_on_sigterm() -> Generator[None]:
+def exit_on_sigterm() -> Generator[None]:
     """Make SIGTERM raise `SystemExit(143)`, so a running command and the sandbox are cleaned up.
 
     By default it ends the process at once, and a model-chosen command would go on running

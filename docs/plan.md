@@ -143,7 +143,7 @@ A throwaway experiment that tests the core assumptions before anything is built.
 - [x] 9: Command sandbox and the `bash` tool
 - [x] 10: Agent loop
 - [x] 11: Oracle runner
-- [ ] 12: `run` and `list` commands
+- [x] 12: `run` and `list` commands
 - [ ] 13: Anthropic adapter
 
 6. **Repository layer.** Add the DB helpers for `Run` and `Step`. All SQL lives in one module.
