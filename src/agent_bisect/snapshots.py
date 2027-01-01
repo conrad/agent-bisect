@@ -27,7 +27,7 @@ from pathlib import Path
 
 _SHA1_HEX = re.compile(r"[0-9a-f]{40}")
 _EMPTY_TREE = b"4b825dc642cb6eb9a060e54bf8d69288fbee4904"
-_EXCLUDED = (".git", ".agent-bisect")
+EXCLUDED_NAMES = (".git", ".agent-bisect")
 
 _CONFIG = {
     "core.bare": "false",
@@ -160,7 +160,7 @@ class SnapshotStore:
             # By identity, not by spelling: the filesystem may ignore case.
             if ancestor.exists() and ancestor.samefile(workspace):
                 above_store = store.parts[len(ancestor.parts) : -1]
-                excluded = [p.casefold() for p in above_store if p.casefold() in _EXCLUDED]
+                excluded = [p.casefold() for p in above_store if p.casefold() in EXCLUDED_NAMES]
                 if excluded[:1] != [".agent-bisect"]:
                     raise SnapshotError(
                         f"the snapshot store {self.git_dir} is inside the workspace; "
@@ -239,7 +239,7 @@ def _list_workspace(root: Path) -> tuple[list[bytes], list[bytes]]:
         directory = pending.pop()
         try:
             with os.scandir(os.path.join(top, directory)) as scan:
-                entries = [e for e in scan if os.fsdecode(e.name).casefold() not in _EXCLUDED]
+                entries = [e for e in scan if os.fsdecode(e.name).casefold() not in EXCLUDED_NAMES]
             if directory and not entries:
                 empty_dirs.append(directory)
             for entry in entries:
