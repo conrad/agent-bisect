@@ -12,25 +12,15 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
-from jsonschema import Draft202012Validator
-from jsonschema.exceptions import ValidationError
-
-from agent_bisect.interfaces import JsonObject, JsonValue, Observation, Tool, ToolSpec
+from agent_bisect.interfaces import JsonObject, Observation, Tool, ToolSpec
 from agent_bisect.jail import Jail, NotAFileError, Parts, PathRejectedError
+from agent_bisect.tool_support import ToolError, error_observation, object_schema, validate_input
 
 MAX_READ_BYTES = 100_000
 MAX_MATCHES = 200
 MAX_LINE_CHARS = 500
-_MAX_ERROR_CHARS = 500
 # git's rule for a binary file: a NUL byte this near the start.
 _BINARY_CHECK_BYTES = 8192
-
-
-class _ToolError(Exception):
-    def __init__(self, code: str, message: str, **data: JsonValue) -> None:
-        super().__init__(message)
-        self.code = code
-        self.data = data
 
 
 type _Function = Callable[[Jail, dict[str, Any]], Observation]
@@ -56,54 +46,26 @@ class _FileTool:
             arguments: dict[str, Any] = dict(tool_input)
             path = arguments.get("path", ".")
             try:
-                self._validate(arguments)
+                validate_input(self._spec, arguments)
                 return self._function(jail, arguments)
-            except _ToolError as error:
-                return _error(error.code, str(error), **error.data)
+            except ToolError as error:
+                return error_observation(error.code, str(error), **error.data)
             except PathRejectedError as error:
-                return _error("path_rejected", str(error))
+                return error_observation("path_rejected", str(error))
             except NotAFileError as error:
-                return _error("not_a_file", f"{error}: {path!r}")
+                return error_observation("not_a_file", f"{error}: {path!r}")
             except FileNotFoundError:
-                return _error("not_found", f"no such file or directory: {path!r}")
+                return error_observation("not_found", f"no such file or directory: {path!r}")
             except OSError as error:
                 # Not `str(error)`, which can hold the root's path.
-                return _error("io_error", f"{error.strerror}: {path!r}")
-
-    def _validate(self, arguments: dict[str, Any]) -> None:
-        validator = Draft202012Validator(self._spec.input_schema)
-        try:
-            validator.validate(arguments)  # pyright: ignore[reportUnknownMemberType]
-        except ValidationError as error:
-            where = "/".join(str(p) for p in error.absolute_path) or "(top level)"
-            raise _ToolError(
-                "invalid_input", f"invalid input at {where}: {error.message}"
-            ) from None
-
-
-def _error(code: str, message: str, **data: JsonValue) -> Observation:
-    # Messages quote the model's input, which can be huge. The middle is what goes: the
-    # field is named at the start, and jsonschema puts the expected type at the end.
-    if len(message) > _MAX_ERROR_CHARS:
-        half = _MAX_ERROR_CHARS // 2
-        message = f"{message[:half]} … {message[-half:]}"
-    return Observation(content=message, is_error=True, data={"error": code, **data})
+                return error_observation("io_error", f"{error.strerror}: {path!r}")
 
 
 def _encode(text: str, name: str) -> bytes:
     try:
         return text.encode()
     except UnicodeEncodeError:
-        raise _ToolError("invalid_input", f"{name} can't be encoded as UTF-8") from None
-
-
-def _object_schema(required: list[str], **properties: JsonObject) -> JsonObject:
-    return {
-        "type": "object",
-        "properties": properties,
-        "required": required,
-        "additionalProperties": False,
-    }
+        raise ToolError("invalid_input", f"{name} can't be encoded as UTF-8") from None
 
 
 _PATH: JsonObject = {
@@ -124,7 +86,7 @@ def _read_file(jail: Jail, arguments: dict[str, Any]) -> Observation:
         # Not final when cut, so a character split by the cap is dropped.
         text = decoder.decode(data[:MAX_READ_BYTES], final=not truncated)
     except UnicodeDecodeError:
-        raise _ToolError("not_text", f"not a UTF-8 text file: {arguments['path']!r}") from None
+        raise ToolError("not_text", f"not a UTF-8 text file: {arguments['path']!r}") from None
     if truncated:
         newline = "" if text.endswith("\n") else "\n"
         text += f"{newline}[truncated: showing the first {MAX_READ_BYTES} of {size} bytes]"
@@ -156,14 +118,14 @@ def _apply_patch(jail: Jail, arguments: dict[str, Any]) -> Observation:
     for index, (old, new) in enumerate(edits):
         start = data.find(old)
         if start == -1:
-            raise _ToolError(
+            raise ToolError(
                 "edit_not_found",
                 f"edit {index}: `old` isn't in the file. No edit was applied.",
                 edit=index,
             )
         # From the next byte, so that overlapping matches count.
         if data.find(old, start + 1) != -1:
-            raise _ToolError(
+            raise ToolError(
                 "edit_ambiguous",
                 f"edit {index}: `old` occurs more than once, so include more of the "
                 "surrounding text. No edit was applied.",
@@ -181,7 +143,7 @@ def _apply_patch(jail: Jail, arguments: dict[str, Any]) -> Observation:
 def _search(jail: Jail, arguments: dict[str, Any]) -> Observation:
     query: str = arguments["query"]
     if "\n" in query or "\r" in query:
-        raise _ToolError("invalid_input", "query must be a single line")
+        raise ToolError("invalid_input", "query must be a single line")
     needle = _encode(query, "query")
     start = jail.resolve(arguments.get("path", "."))
     try:
@@ -245,7 +207,7 @@ READ_FILE: Tool = _FileTool(
             "Read a UTF-8 text file in the workspace. "
             f"Only the first {MAX_READ_BYTES} bytes of a bigger file are shown."
         ),
-        input_schema=_object_schema(["path"], path=_PATH),
+        input_schema=object_schema(["path"], path=_PATH),
     ),
     changes_files=False,
     function=_read_file,
@@ -258,7 +220,7 @@ WRITE_FILE: Tool = _FileTool(
             "Create a file in the workspace, or replace all of its contents. "
             "Missing parent directories are created."
         ),
-        input_schema=_object_schema(["path", "content"], path=_PATH, content={"type": "string"}),
+        input_schema=object_schema(["path", "content"], path=_PATH, content={"type": "string"}),
     ),
     changes_files=True,
     function=_write_file,
@@ -271,13 +233,13 @@ APPLY_PATCH: Tool = _FileTool(
             "Edit one existing file by replacing exact text. Edits apply in order, and each "
             "`old` must occur exactly once. If any edit fails, the file isn't changed."
         ),
-        input_schema=_object_schema(
+        input_schema=object_schema(
             ["path", "edits"],
             path=_PATH,
             edits={
                 "type": "array",
                 "minItems": 1,
-                "items": _object_schema(
+                "items": object_schema(
                     ["old", "new"],
                     old={"type": "string", "minLength": 1},
                     new={"type": "string"},
@@ -297,9 +259,7 @@ SEARCH: Tool = _FileTool(
             "files under a directory. Symlinks, binary files, .git and .agent-bisect are "
             f"skipped. At most {MAX_MATCHES} matches are shown."
         ),
-        input_schema=_object_schema(
-            ["query"], query={"type": "string", "minLength": 1}, path=_PATH
-        ),
+        input_schema=object_schema(["query"], query={"type": "string", "minLength": 1}, path=_PATH),
     ),
     changes_files=False,
     function=_search,

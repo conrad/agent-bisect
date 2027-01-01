@@ -1,0 +1,230 @@
+"""The command sandbox: model-chosen commands run under `sandbox-exec`, or not at all.
+
+The profile denies by default. A command can read the workspace, its own temp directory,
+the system directories and the Python that runs agent-bisect, and can write only the first
+two. It inherits no environment variable. Nothing here can run a command unsandboxed: if
+the sandbox won't start, `SandboxError` is raised.
+
+`HOME` and `TMPDIR` are one directory, new for each command and deleted after it. Snapshots
+don't include it, so anything a command kept there would be missing from a replay.
+
+`system.sb` and the names in the profile are Apple's private interface, so a macOS update
+can change them. `tests/test_sandbox_i9.py` shows whether they still hold.
+"""
+
+import os
+import shutil
+import stat
+import sys
+import tempfile
+from collections.abc import Sequence
+from dataclasses import dataclass
+from pathlib import Path
+
+from agent_bisect.process import ProcessResult, run_process
+
+DEFAULT_TIMEOUT_S = 120.0
+MAX_OUTPUT_BYTES = 30_000
+
+_SANDBOX_EXEC = "/usr/bin/sandbox-exec"
+_SYSTEM_PATH = "/usr/bin:/bin:/usr/sbin:/sbin"
+_START_TIMEOUT_S = 30.0
+_LOCK_FLAGS = stat.UF_IMMUTABLE | stat.UF_APPEND | stat.UF_NOUNLINK
+
+# The last matching rule wins, so the order matters. Paths are only ever `(param ...)`:
+# pasted into the text, a quote in one could add rules.
+_PROFILE = """
+(version 1)
+(deny default)
+; A version 1 profile leaves these allowed unless they're named.
+(deny file-map-executable process-info* nvram* file-link file-clone)
+; What every process needs in order to start.
+(import "system.sb")
+
+; system.sb also lets a process look up any XPC service, and write core dumps.
+(deny mach-lookup (xpc-service-name-prefix ""))
+(deny file-write-create (prefix "/cores/"))
+
+(allow process-fork)
+(allow signal (target same-sandbox))
+(allow process-info* (target same-sandbox))
+
+(allow sysctl-read)
+; Another process's arguments and environment, which may hold an API key.
+(deny sysctl-read (sysctl-name-prefix "kern.procargs"))
+
+; Path lookup needs metadata, so that stays readable everywhere.
+(allow file-read-metadata file-test-existence)
+(allow file-read* (literal "/"))
+
+(allow file-read* file-map-executable process-exec
+    (subpath "/bin")
+    (subpath "/sbin")
+    (subpath "/usr/bin")
+    (subpath "/usr/sbin")
+    (subpath "/usr/lib")
+    (subpath "/usr/libexec")
+    (subpath "/usr/share")
+    (subpath "/System")
+    (subpath (param "PYTHON_PREFIX"))
+    (subpath (param "PYTHON_BASE_PREFIX")))
+; Every user file has a second path under here.
+(deny file-read-data file-read-xattr file-map-executable process-exec
+    (subpath "/System/Volumes/Data"))
+
+(allow file-read*
+    (literal "/dev/null")
+    (literal "/dev/zero")
+    (literal "/dev/random")
+    (literal "/dev/urandom")
+    (subpath "/dev/fd")
+    (literal "/private/etc/hosts")
+    (literal "/private/etc/resolv.conf")
+    (literal "/private/var/run/resolv.conf")
+    (literal "/private/etc/services")
+    (literal "/private/etc/protocols")
+    (literal "/private/etc/localtime")
+    (subpath "/private/etc/ssl")
+    (subpath "/private/var/db/timezone")
+    (subpath "/private/var/select")
+    (subpath "/private/var/db/dyld"))
+(allow file-write-data file-ioctl (literal "/dev/null"))
+
+; A second layer, which also covers files inside the Python prefixes.
+(deny file-read-data file-read-xattr
+    (subpath (param "HOME_SSH"))
+    (subpath (param "HOME_AWS"))
+    (regex #"/\\.env(\\.[^/]*)?$"))
+
+; After the denials: a `.env` in the workspace belongs to the task.
+(allow file-read* file-write* file-map-executable process-exec
+    (subpath (param "WORKSPACE"))
+    (subpath (param "TEMP_DIR")))
+; Neither directory may be replaced, say with a link that the next command would follow.
+(deny file-write-unlink
+    (literal (param "WORKSPACE"))
+    (literal (param "TEMP_DIR")))
+"""
+
+# IP only: a Unix socket, such as Docker's, would be a way out of the sandbox. Certificate
+# trust needs `trustd`, which system.sb already allows.
+_NETWORK_RULES = """
+(system-network)
+(allow network-outbound (remote ip))
+(allow network-inbound (local ip))
+(allow network-bind (local ip))
+(allow network-outbound (literal "/private/var/run/mDNSResponder"))
+(allow mach-lookup
+    (global-name "com.apple.SystemConfiguration.configd")
+    (global-name "com.apple.SystemConfiguration.DNSConfiguration"))
+"""
+
+
+class SandboxError(Exception):
+    """The sandbox can't be used. The harness's problem, never shown as a command result."""
+
+
+@dataclass(frozen=True, slots=True)
+class SandboxResult:
+    process: ProcessResult
+    temp_dir: Path
+    """Already deleted. Used to take its path out of the output."""
+
+
+class CommandSandbox:
+    def __init__(
+        self,
+        *,
+        network: bool = False,
+        timeout_s: float = DEFAULT_TIMEOUT_S,
+        max_output_bytes: int = MAX_OUTPUT_BYTES,
+        home: Path | None = None,
+    ) -> None:
+        """`home` is the home folder to protect, by default the user's own."""
+        self._network = network
+        self._timeout_s = timeout_s
+        self._max_output_bytes = max_output_bytes
+        self._home = (home or Path.home()).resolve()
+
+    def run(self, argv: Sequence[str], root: Path) -> SandboxResult:
+        """Run `argv` in the workspace `root`, under the profile."""
+        # A link could lead anywhere, and the command would get whatever it led to.
+        if root.is_symlink() or not root.is_dir():
+            raise SandboxError(f"the workspace isn't a directory: {root}")
+        workspace = root.resolve()
+        prefix = Path(sys.prefix).resolve()
+        base_prefix = Path(sys.base_prefix).resolve()
+        self._refuse_home(workspace, "workspace")
+        self._refuse_home(prefix, "Python prefix")
+        self._refuse_home(base_prefix, "Python base prefix")
+
+        temp_dir = Path(tempfile.mkdtemp(prefix="agent-bisect-")).resolve()
+        try:
+            env = {
+                "PATH": f"{prefix / 'bin'}:{_SYSTEM_PATH}",
+                "HOME": str(temp_dir),
+                "TMPDIR": str(temp_dir),
+                "LANG": "en_US.UTF-8",
+                "TERM": "dumb",
+                # A `.pyc` holds a timestamp, so a replay's snapshot would differ.
+                "PYTHONDONTWRITEBYTECODE": "1",
+            }
+            params = {
+                "WORKSPACE": workspace,
+                "TEMP_DIR": temp_dir,
+                "PYTHON_PREFIX": prefix,
+                "PYTHON_BASE_PREFIX": base_prefix,
+                "HOME_SSH": (self._home / ".ssh").resolve(),
+                "HOME_AWS": (self._home / ".aws").resolve(),
+            }
+            sandboxed = [_SANDBOX_EXEC, "-p", _PROFILE + (_NETWORK_RULES if self._network else "")]
+            for name, path in params.items():
+                sandboxed += ["-D", f"{name}={path}"]
+            self._check_start(sandboxed, workspace, env)
+            process = run_process(
+                [*sandboxed, *argv],
+                cwd=workspace,
+                env=env,
+                timeout_s=self._timeout_s,
+                max_output_bytes=self._max_output_bytes,
+            )
+        finally:
+            _delete_tree(temp_dir)
+        return SandboxResult(process, temp_dir)
+
+    def _refuse_home(self, path: Path, what: str) -> None:
+        # By identity, not by name: the filesystem ignores case.
+        for folder in (self._home, *self._home.parents):
+            if folder.exists() and folder.samefile(path):
+                raise SandboxError(f"the {what} holds the home folder: {path}")
+
+    def _check_start(self, sandboxed: list[str], cwd: Path, env: dict[str, str]) -> None:
+        # `sandbox-exec` exits 71 when it can't start, and so can a command. Running
+        # something that can't fail first tells the two apart.
+        check = run_process(
+            [*sandboxed, "/usr/bin/true"],
+            cwd=cwd,
+            env=env,
+            timeout_s=_START_TIMEOUT_S,
+            max_output_bytes=MAX_OUTPUT_BYTES,
+        )
+        if check.exit_code != 0:
+            message = (check.head + check.tail).decode(errors="replace").strip()
+            raise SandboxError(
+                f"sandbox-exec couldn't start the sandbox (exit {check.exit_code}): {message}"
+            )
+
+
+def _delete_tree(top: Path) -> None:
+    """Delete `top`, even where a command locked parts of it. No link is followed."""
+    pending = [str(top)]
+    while pending:
+        path = pending.pop()
+        info = os.lstat(path)
+        if info.st_flags & _LOCK_FLAGS:
+            os.chflags(path, info.st_flags & ~_LOCK_FLAGS, follow_symlinks=False)
+        if stat.S_ISDIR(info.st_mode):
+            os.chmod(path, stat.S_IRWXU, follow_symlinks=False)
+            with os.scandir(path) as entries:
+                pending.extend(entry.path for entry in entries)
+    shutil.rmtree(top)
