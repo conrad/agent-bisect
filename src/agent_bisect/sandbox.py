@@ -164,13 +164,10 @@ class CommandSandbox:
 
     def run(self, argv: Sequence[str], root: Path) -> SandboxResult:
         """Run `argv` in the workspace `root`, under the profile."""
-        # A link could lead anywhere, and the command would get whatever it led to.
-        if root.is_symlink() or not root.is_dir():
-            raise SandboxError(f"the workspace isn't a directory: {root}")
+        self.check_workspace(root)
         workspace = root.resolve()
         prefix = Path(sys.prefix).resolve()
         base_prefix = Path(sys.base_prefix).resolve()
-        self._refuse_home(workspace, "workspace")
         self._refuse_home(prefix, "Python prefix")
         self._refuse_home(base_prefix, "Python base prefix")
 
@@ -211,6 +208,14 @@ class CommandSandbox:
         finally:
             delete_tree(temp_dir)
         return SandboxResult(process, temp_dir)
+
+    def check_workspace(self, root: Path) -> None:
+        """Raise `SandboxError` if `root` can't be a workspace. A caller that changes the
+        workspace before `run` calls this first."""
+        # A link could lead anywhere, and the command would get whatever it led to.
+        if root.is_symlink() or not root.is_dir():
+            raise SandboxError(f"the workspace isn't a directory: {root}")
+        self._refuse_home(root.resolve(), "workspace")
 
     def _refuse_home(self, path: Path, what: str) -> None:
         # By identity, not by name: the filesystem ignores case.

@@ -1,13 +1,16 @@
 """The oracle: a task's test command, run in the command sandbox, decides how a run did.
 
-A run never gets `PASS` without evidence. The exit code alone decides when the task names no
-JUnit report. With a report, exit 0 counts only if the report shows that tests passed and
-the session wasn't cut short: otherwise it's `ERROR`, as model-written code can exit 0
-early. Any other exit is `FAIL`, and a timeout is `TIMEOUT`.
+The exit code alone decides when the task names no JUnit report. With a report, exit 0 is
+`PASS` only if the report shows that tests passed, none failed and it has no sign of a
+session cut short. If it lists failures it's `FAIL`, and otherwise `ERROR`, as model-written
+code can exit 0 early. Any other exit is `FAIL`, and a timeout is `TIMEOUT`.
 
 A report that was in the workspace before the command ran is deleted, so it's never read as
-this run's. Code under test runs in the same process as the tests, so it can still forge a
-report or an exit code.
+this run's.
+
+Two limits. Code under test runs in the same process as the tests, so it can forge a report
+or an exit code. And `pytest.exit(returncode=0)` in a fixture's setup or teardown leaves a
+report that doesn't show that later tests never ran, so that run is a `PASS`.
 """
 
 import logging
@@ -70,9 +73,11 @@ def run_oracle(spec: OracleSpec, root: Path) -> OracleResult:
     `root` is a throwaway copy of the workspace: the command may change it, and an old
     report in it is deleted. Raises `SandboxError` if the sandbox can't be used.
     """
+    sandbox = CommandSandbox(network=spec.network, timeout_s=spec.timeout_s, stderr_only=True)
+    # Before anything is deleted: a workspace the sandbox refuses is left as it is.
+    sandbox.check_workspace(root)
     # Resolved before the run, so that the command can't redirect the read.
     report_parts = None if spec.junit_xml is None else _delete_old_report(spec.junit_xml, root)
-    sandbox = CommandSandbox(network=spec.network, timeout_s=spec.timeout_s, stderr_only=True)
     result = sandbox.run(spec.command, root)
     process = result.process
 

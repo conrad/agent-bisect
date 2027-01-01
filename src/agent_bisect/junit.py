@@ -19,7 +19,8 @@ class JUnitReport:
     """`classname::name` of each test that failed or raised an error, once and sorted. A
     module that couldn't be collected has no classname, so it's the name alone."""
     passed: bool
-    """Nothing failed, at least one test passed, and the session wasn't cut short."""
+    """Nothing failed, at least one test passed, and there's no nameless testcase, the
+    sign of a session cut short. Not every early exit leaves one."""
 
 
 class _NoDoctype(ElementTree.TreeBuilder):
@@ -45,7 +46,8 @@ def parse_junit(data: bytes) -> JUnitReport:
     cut_short = False
     for case in root.iter("testcase"):
         classname, name = case.get("classname"), case.get("name")
-        # pytest leaves a nameless one when `pytest.exit` ends the session early.
+        # pytest leaves a nameless one when `pytest.exit` in a test's body ends the session.
+        # From a fixture's setup or teardown, it leaves no trace.
         if not name:
             cut_short = True
         if case.find("failure") is not None or case.find("error") is not None:

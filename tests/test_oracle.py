@@ -382,6 +382,31 @@ def test_a_workspace_that_is_not_there_raises(fake: Fake, root: Path) -> None:
     assert fake.argvs == []
 
 
+def test_a_linked_workspace_is_left_untouched(fake: Fake, root: Path, tmp_path: Path) -> None:
+    (root / "report.xml").write_bytes(PASSED)
+    (tmp_path / "link").symlink_to(root)
+
+    with pytest.raises(SandboxError):
+        judge(tmp_path / "link")
+
+    assert (root / "report.xml").read_bytes() == PASSED
+    assert fake.argvs == []
+
+
+def test_a_workspace_holding_the_home_folder_is_left_untouched(
+    fake: Fake, root: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    (root / "report.xml").write_bytes(PASSED)
+    monkeypatch.setenv("HOME", str(root / "home"))
+    (root / "home").mkdir()
+
+    with pytest.raises(SandboxError):
+        judge(root)
+
+    assert (root / "report.xml").read_bytes() == PASSED
+    assert fake.argvs == []
+
+
 @pytest.mark.parametrize(
     "junit_xml",
     [
