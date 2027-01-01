@@ -21,6 +21,7 @@ from agent_bisect.jail import Jail, NotAFileError, Parts, PathRejectedError
 MAX_READ_BYTES = 100_000
 MAX_MATCHES = 200
 MAX_LINE_CHARS = 500
+_MAX_ERROR_CHARS = 500
 # git's rule for a binary file: a NUL byte this near the start.
 _BINARY_CHECK_BYTES = 8192
 
@@ -81,6 +82,11 @@ class _FileTool:
 
 
 def _error(code: str, message: str, **data: JsonValue) -> Observation:
+    # Messages quote the model's input, which can be huge. The middle is what goes: the
+    # field is named at the start, and jsonschema puts the expected type at the end.
+    if len(message) > _MAX_ERROR_CHARS:
+        half = _MAX_ERROR_CHARS // 2
+        message = f"{message[:half]} … {message[-half:]}"
     return Observation(content=message, is_error=True, data={"error": code, **data})
 
 
@@ -108,7 +114,7 @@ _PATH: JsonObject = {
 
 
 def _read_file(jail: Jail, arguments: dict[str, Any]) -> Observation:
-    parts = jail.resolve(arguments["path"])
+    parts = jail.resolve(arguments["path"], file=True)
     with jail.open_file(parts) as file:
         size = os.fstat(file.fileno()).st_size
         data = file.read(MAX_READ_BYTES + 1)
@@ -131,7 +137,7 @@ def _read_file(jail: Jail, arguments: dict[str, Any]) -> Observation:
 def _write_file(jail: Jail, arguments: dict[str, Any]) -> Observation:
     # Encoded before the disk is touched, so text that can't be leaves no trace.
     data = _encode(arguments["content"], "content")
-    parts = jail.resolve(arguments["path"])
+    parts = jail.resolve(arguments["path"], file=True)
     created = jail.replace_file(parts, data)
     path = "/".join(parts)
     verb = "Created" if created else "Overwrote"
@@ -142,7 +148,7 @@ def _write_file(jail: Jail, arguments: dict[str, Any]) -> Observation:
 
 
 def _apply_patch(jail: Jail, arguments: dict[str, Any]) -> Observation:
-    parts = jail.resolve(arguments["path"])
+    parts = jail.resolve(arguments["path"], file=True)
     edits = [(_encode(e["old"], "old"), _encode(e["new"], "new")) for e in arguments["edits"]]
     with jail.open_file(parts) as file:
         data = file.read()

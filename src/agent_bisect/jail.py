@@ -51,10 +51,12 @@ class Jail:
         os.close(self._root_fd)
         self._root_fd = -1
 
-    def resolve(self, path: str) -> Parts:
+    def resolve(self, path: str, *, file: bool = False) -> Parts:
         """Where `path`, relative to the root, leads once its symlinks are followed.
 
-        Nothing there need exist. Messages don't quote link targets, which can hold the
+        Nothing there need exist. With `file`, a path or link target that ends like a
+        directory's (`/` or `/.`) raises NotAFileError, as opening it would: the names
+        returned can't show that. Messages don't quote link targets, which can hold the
         root's own path.
         """
         if "\0" in path:
@@ -74,6 +76,7 @@ class Jail:
 
         parts: list[str] = []
         links = 0
+        name = ""
         while pending:
             name = pending.pop()
             if name in ("", "."):
@@ -97,6 +100,8 @@ class Jail:
             if target.startswith("/"):
                 raise PathRejectedError(f"a symlink has an absolute target: {path!r}")
             pending.extend(target.split("/")[::-1])
+        if file and name in ("", ".", ".."):  # the last component
+            raise NotAFileError("the path names a directory")
         return tuple(parts)
 
     def open_dir(self, parts: Parts, *, create: bool = False) -> int:

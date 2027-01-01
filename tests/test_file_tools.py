@@ -243,6 +243,21 @@ def test_write_leaves_the_file_alone_if_content_cannot_be_encoded(root: Path) ->
     assert describe(root) == before
 
 
+@pytest.mark.parametrize("tool", [READ_FILE, WRITE_FILE, APPLY_PATCH], ids=tool_name)
+@pytest.mark.parametrize(
+    "path", ["notes/", "notes/.", "a.txt/", "a.txt/.", "new/notes/", "to_missing", "to_file"]
+)
+def test_a_path_naming_a_directory_is_not_a_file(root: Path, tool: Tool, path: str) -> None:
+    (root / "a.txt").write_text(SECRET)
+    (root / "to_missing").symlink_to("notes/")
+    (root / "to_file").symlink_to("a.txt/")
+    before = describe(root)
+
+    assert_error(call(tool, path, root), "not_a_file")
+
+    assert describe(root) == before
+
+
 # --- apply_patch -----------------------------------------------------------------
 
 
@@ -554,6 +569,30 @@ def test_bad_input_is_an_error_observation(
     assert observation.data == {"error": code}
     assert str(root) not in observation.content
     assert (sorted(root.rglob("*")), (root / "a.txt").read_bytes()) == before
+
+
+HUGE = "x" * 50_000
+
+
+@pytest.mark.parametrize(
+    ("tool", "tool_input", "mentions"),
+    [
+        (APPLY_PATCH, {"path": "a.txt", "edits": HUGE}, ["edits", "'array'"]),
+        (WRITE_FILE, {"path": "a.txt", "content": {"k": HUGE}}, ["content", "'string'"]),
+        (READ_FILE, {"path": "a.txt", HUGE: 1}, ["Additional properties", "unexpected"]),
+        (READ_FILE, {"path": HUGE}, ["xxx"]),
+    ],
+    ids=["edits-string", "content-object", "unknown-argument", "long-path"],
+)
+def test_errors_do_not_repeat_a_huge_input(
+    root: Path, tool: Tool, tool_input: JsonObject, mentions: list[str]
+) -> None:
+    observation = tool.run(tool_input, root)
+
+    assert observation.is_error
+    assert len(observation.content) < 1000
+    for text in mentions:
+        assert text in observation.content
 
 
 # --- Observations ----------------------------------------------------------------
