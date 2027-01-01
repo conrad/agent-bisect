@@ -199,10 +199,21 @@ A throwaway experiment that tests the core assumptions before anything is built.
 
 ## Milestone 3: Replay core (`triage`, `gc`)
 
-- [ ] 14: Replay from step k
+- [ ] 25: Export a snapshot once when first mounts happen together (needs 5)
+- [ ] 14: Replay from step k (needs 25)
 - [ ] 15: `triage` command and replay-fidelity check
 - [ ] 16: Interventions
 - [ ] 17: `gc` command and disk reporting
+
+**Step 25: Export a snapshot once when first mounts happen together.** Build this before Step 14, whose parallel rollouts mount the same snapshot at the same time. Today every caller that finds no cache entry exports its own full copy, and all but one are thrown away, so 8 first mounts of a 1 GB tree briefly need about 8 GB ([review of PR #7](https://github.com/conrad/agent-bisect/pull/7)).
+
+*Done when:*
+
+- 8 simultaneous first mounts of one snapshot export it once, all succeed, and leave one cache entry and no staging directory.
+- This holds both for threads in one process and for separate processes.
+- If the caller doing the export fails or is killed, a waiting caller takes over, and none hangs.
+- First mounts of different snapshots don't wait for each other.
+- A mount that's already cached still runs no git and doesn't wait.
 
 14. **Replay from step *k*.**
     - Mount the workspace state from before step *k*, and restore the conversation from the blob store.
