@@ -46,6 +46,7 @@ class Fake:
         env: Mapping[str, str],
         timeout_s: float,
         max_output_bytes: int,
+        stderr_only: bool = False,
     ) -> ProcessResult:
         if argv[-1] == "/usr/bin/true":
             return finished()

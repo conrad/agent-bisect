@@ -31,6 +31,7 @@ class Call:
     argv: list[str]
     cwd: Path
     env: dict[str, str]
+    stderr_only: bool = False
 
     @property
     def profile(self) -> str:
@@ -58,8 +59,9 @@ class Recorder:
         env: Mapping[str, str],
         timeout_s: float,
         max_output_bytes: int,
+        stderr_only: bool = False,
     ) -> ProcessResult:
-        call = Call(list(argv), cwd, dict(env))
+        call = Call(list(argv), cwd, dict(env), stderr_only)
         self.calls.append(call)
         if call.argv[-1] == "/usr/bin/true":
             return self.check_result
@@ -186,6 +188,15 @@ def test_a_sandbox_that_will_not_start_raises(recorder: Recorder, root: Path, ho
 def test_a_command_may_exit_71(recorder: Recorder, root: Path, home: Path) -> None:
     recorder.command = lambda _: ProcessResult(71, b"", b"", 0, False)
     assert CommandSandbox(home=home).run(["/bin/ls"], root).process.exit_code == 71
+
+
+@pytest.mark.parametrize("stderr_only", [False, True])
+def test_stderr_only_is_for_the_command_and_not_the_start_check(
+    recorder: Recorder, root: Path, home: Path, stderr_only: bool
+) -> None:
+    CommandSandbox(home=home, stderr_only=stderr_only).run(["/bin/ls"], root)
+
+    assert [call.stderr_only for call in recorder.calls] == [False, stderr_only]
 
 
 # --- The environment and the temp directory --------------------------------------

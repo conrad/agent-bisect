@@ -109,6 +109,51 @@ def test_a_socket_is_not_a_file(root: Path, monkeypatch: pytest.MonkeyPatch) -> 
             jail.open_file(("socket",))
 
 
+# --- Removing --------------------------------------------------------------------
+
+
+def test_remove_deletes_a_file(root: Path) -> None:
+    with Jail(root) as jail:
+        jail.remove(("dir", "b.txt"))
+    assert not (root / "dir" / "b.txt").exists()
+
+
+@pytest.mark.parametrize("name", ["out_file", "out", "dangling"])
+def test_remove_deletes_a_link_and_not_its_target(root: Path, outside: Path, name: str) -> None:
+    before = describe(outside)
+    with Jail(root) as jail:
+        jail.remove((name,))
+    assert not os.path.lexists(root / name)
+    assert describe(outside) == before
+
+
+@pytest.mark.parametrize("parts", [("nothing",), ("no", "such"), ("dir", "nothing")])
+def test_remove_ignores_what_is_not_there(root: Path, parts: tuple[str, ...]) -> None:
+    before = describe(root)
+    with Jail(root) as jail:
+        jail.remove(parts)
+    assert describe(root) == before
+
+
+@pytest.mark.parametrize(
+    ("parts", "error"),
+    [
+        (("dir",), OSError),
+        (("a.txt", "x"), OSError),
+        (("out", "secret.txt"), OSError),
+        ((), NotAFileError),
+        (("..", "outside", "secret.txt"), PathRejectedError),
+    ],
+)
+def test_remove_refuses(
+    root: Path, outside: Path, parts: tuple[str, ...], error: type[Exception]
+) -> None:
+    before = describe(root), describe(outside)
+    with Jail(root) as jail, pytest.raises(error):
+        jail.remove(parts)
+    assert (describe(root), describe(outside)) == before
+
+
 # --- Resolving -------------------------------------------------------------------
 
 
