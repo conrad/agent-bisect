@@ -106,6 +106,34 @@ def test_output_written_before_closing_the_pipe(tmp_path: Path) -> None:
     assert (result.head, result.exit_code) == (b"early\n", 4)
 
 
+# --- stderr on its own -----------------------------------------------------------
+
+
+def stderr_of(command: str, cwd: Path, *, timeout_s: float = 10.0) -> ProcessResult:
+    return run_process(
+        ["/bin/sh", "-c", command],
+        cwd=cwd,
+        env={"PATH": "/usr/bin:/bin"},
+        timeout_s=timeout_s,
+        max_output_bytes=10_000,
+        stderr_only=True,
+    )
+
+
+def test_stderr_only_leaves_stdout_out(tmp_path: Path) -> None:
+    result = stderr_of("echo out; echo err >&2; exit 3", tmp_path)
+
+    assert result == ProcessResult(
+        exit_code=3, head=b"err\n", tail=b"", output_bytes=4, timed_out=False
+    )
+
+
+def test_stderr_only_keeps_what_came_before_a_timeout(tmp_path: Path) -> None:
+    result = stderr_of("echo out; echo early >&2; sleep 30", tmp_path, timeout_s=0.5)
+
+    assert (result.timed_out, result.head) == (True, b"early\n")
+
+
 # --- The timeout and the process group -------------------------------------------
 
 

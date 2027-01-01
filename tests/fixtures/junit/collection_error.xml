@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<testsuites name="pytest tests">
+  <testsuite name="pytest" errors="1" failures="0" skipped="0" tests="1" time="0.047" timestamp="2026-01-01T00:00:00.000000+00:00" hostname="localhost">
+    <testcase classname="" name="tests.test_broken" time="0.000">
+      <error message="collection failure">E     File "tests/test_broken.py", line 1
+E       def test_x(:
+E                  ^
+E   SyntaxError: invalid syntax</error>
+    </testcase>
+  </testsuite>
+</testsuites>

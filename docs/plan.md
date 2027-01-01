@@ -142,7 +142,7 @@ A throwaway experiment that tests the core assumptions before anything is built.
 - [x] 8: File tools
 - [x] 9: Command sandbox and the `bash` tool
 - [x] 10: Agent loop
-- [ ] 11: Oracle runner
+- [x] 11: Oracle runner
 - [ ] 12: `run` and `list` commands
 - [ ] 13: Anthropic adapter
 

@@ -30,7 +30,8 @@ class ProcessResult:
     exit_code: int | None
     """None if the command timed out, and negative if a signal killed it."""
     head: bytes
-    """All the output (stdout and stderr together), if it wasn't truncated."""
+    """All the output captured (stdout and stderr together, or stderr alone), if it wasn't
+    truncated."""
     tail: bytes
     """The end of truncated output, and otherwise empty."""
     output_bytes: int
@@ -74,8 +75,12 @@ def run_process(
     env: Mapping[str, str],
     timeout_s: float,
     max_output_bytes: int,
+    stderr_only: bool = False,
 ) -> ProcessResult:
-    """Run `argv` in `cwd` with exactly `env`, no input, and stderr merged into stdout."""
+    """Run `argv` in `cwd` with exactly `env`, no input, and stderr merged into stdout.
+
+    With `stderr_only`, stdout is thrown away and only stderr is captured.
+    """
     deadline = time.monotonic() + timeout_s
     output = _Output(max_output_bytes)
     process = subprocess.Popen(
@@ -83,22 +88,23 @@ def run_process(
         cwd=cwd,
         env=dict(env),
         stdin=subprocess.DEVNULL,
-        stdout=subprocess.PIPE,
-        stderr=subprocess.STDOUT,
+        stdout=subprocess.DEVNULL if stderr_only else subprocess.PIPE,
+        stderr=subprocess.PIPE if stderr_only else subprocess.STDOUT,
         start_new_session=True,
     )
-    assert process.stdout is not None
+    pipe = process.stderr if stderr_only else process.stdout
+    assert pipe is not None
     try:
         with selectors.DefaultSelector() as selector:
             # In the `try`, so that Ctrl-C in the harness also cleans up.
             try:
-                selector.register(process.stdout.fileno(), selectors.EVENT_READ)
+                selector.register(pipe.fileno(), selectors.EVENT_READ)
                 timed_out = _wait(selector, process.pid, output, deadline)
             finally:
                 _kill_group(process.pid)
             _drain(selector, output)
     finally:
-        process.stdout.close()
+        pipe.close()
         # Reaped only after the kill: until then the group's ID can't be reused.
         exit_code = process.wait()
     return output.result(None if timed_out else exit_code, timed_out)

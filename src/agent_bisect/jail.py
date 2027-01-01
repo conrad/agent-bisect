@@ -178,6 +178,22 @@ class Jail:
         finally:
             os.close(directory)
 
+    def remove(self, parts: Parts) -> None:
+        """Delete the entry: of a link, the link itself and not its target.
+
+        Nothing happens if it, or a directory above it, is missing. A directory raises
+        OSError.
+        """
+        _check_plain(parts)
+        if not parts:
+            raise NotAFileError("the workspace root is a directory")
+        with contextlib.suppress(FileNotFoundError):
+            directory = self.open_dir(parts[:-1])
+            try:
+                os.unlink(parts[-1], dir_fd=directory)
+            finally:
+                os.close(directory)
+
     def walk_files(self, parts: Parts) -> Iterator[Parts]:
         """The regular files under a directory, in an order that doesn't vary.
 

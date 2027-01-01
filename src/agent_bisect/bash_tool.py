@@ -2,14 +2,13 @@
 
 A failing command isn't a tool error, because failing tests and a `grep` with no match are
 ordinary results. As with the file tools, the workspace's own path is kept out of what the
-model sees, because a replay mounts the workspace elsewhere. In free-form output that is best
-effort: a path glued to other text, or encoded, stays as it is.
+model sees, by `command_output.py`.
 """
 
-import re
 from pathlib import Path
 from typing import Any
 
+from agent_bisect.command_output import on_new_line, output_text
 from agent_bisect.interfaces import JsonObject, Observation, Tool, ToolSpec
 from agent_bisect.sandbox import (
     DEFAULT_TIMEOUT_S,
@@ -20,20 +19,6 @@ from agent_bisect.sandbox import (
 from agent_bisect.tool_support import ToolError, error_observation, object_schema, validate_input
 
 MAX_COMMAND_CHARS = 100_000
-# What can carry a file name on, so that `/a/root` isn't found in `/a/root2` or `/b/a/root`.
-_NAME_CHAR = r"[\w\-~+@%]"
-# A colour code or a `\n`, real or written out. It ends in a letter or digit that isn't part
-# of a name.
-_ESCAPE = (
-    r"(?:(?:\x1b|\\x1b|\\033|\\u001b|\\e)\[[0-9;]*[A-Za-z]"
-    r"|\\(?:[abfnrtv]|x[0-9a-fA-F]{2}|u[0-9a-fA-F]{4}))"
-)
-# A compiler's `-I` and the like.
-_FLAG = r"-{1,2}[A-Za-z][\w\-]*"
-# What can come right before a path, as opposed to the front of a longer one.
-_PATH_START = re.compile(rf"(?:{_ESCAPE}(?:{_FLAG})?|(?<![\w\-~+@%./]){_FLAG}|(?<!{_NAME_CHAR}))\Z")
-# How far back to look for it, which keeps long output quick.
-_LOOK_BACK = 64
 
 
 class _BashTool:
@@ -72,22 +57,7 @@ class _BashTool:
 
     def _observation(self, result: SandboxResult, root: Path) -> Observation:
         process = result.process
-        # The workspace can show up under the path given or the one it resolves to.
-        paths = {
-            str(root.resolve()): ".",
-            str(root.absolute()): ".",
-            str(result.temp_dir): "$TMPDIR",
-        }
-
-        def text(output: bytes) -> str:
-            return _replace_paths(output.decode(errors="replace"), paths)
-
-        content = text(process.head)
-        if process.truncated:
-            content = _on_new_line(content) + (
-                f"[truncated: showing the first {len(process.head)} and last "
-                f"{len(process.tail)} of {process.output_bytes} bytes]\n{text(process.tail)}"
-            )
+        content = output_text(result, root)
         if process.timed_out:
             status = (
                 f"[timed out after {self._timeout_s:g} s; "
@@ -104,31 +74,8 @@ class _BashTool:
         if process.timed_out:
             data["error"] = "timeout"
         return Observation(
-            content=_on_new_line(content) + status, is_error=process.timed_out, data=data
+            content=on_new_line(content) + status, is_error=process.timed_out, data=data
         )
-
-
-def _on_new_line(text: str) -> str:
-    return text if not text or text.endswith("\n") else f"{text}\n"
-
-
-def _starts_a_path(text: str, at: int) -> bool:
-    return _PATH_START.search(text, max(0, at - _LOOK_BACK), at) is not None
-
-
-def _replace_paths(text: str, paths: dict[str, str]) -> str:
-    # Longest first, in case one path is inside another.
-    for path in sorted(paths, key=len, reverse=True):
-        # A dot carries the name on only if more of it follows: `root.bak`, not `root.`.
-        pattern = rf"{re.escape(path)}(?!{_NAME_CHAR}|\.{_NAME_CHAR})"
-        text = re.sub(
-            pattern,
-            lambda found, name=paths[path]: (
-                name if _starts_a_path(found.string, found.start()) else found[0]
-            ),
-            text,
-        )
-    return text
 
 
 def bash_tool(

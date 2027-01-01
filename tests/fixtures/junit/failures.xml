@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="utf-8"?>
+<testsuites name="pytest tests">
+  <testsuite name="pytest" errors="1" failures="3" skipped="0" tests="6" time="0.014" timestamp="2026-01-01T00:00:00.000000+00:00" hostname="localhost">
+    <testcase classname="tests.test_auth.TestLogin" name="test_expired[utc::z one]" time="0.000">
+      <failure message="AssertionError: assert 'utc::z one' == ''">tests/test_auth.py:4: AssertionError</failure>
+    </testcase>
+    <testcase classname="tests.test_auth.TestLogin" name="test_ok" time="0.000" />
+    <testcase classname="tests.test_auth.TestAccount" name="test_locked" time="0.000">
+      <failure message="assert 0">tests/test_auth.py:7: AssertionError</failure>
+    </testcase>
+    <testcase classname="tests.test_auth" name="test_cleanup" time="0.000">
+      <failure message="assert 0">tests/test_auth.py:12: AssertionError</failure>
+    </testcase>
+    <testcase classname="tests.test_auth" name="test_cleanup" time="0.000">
+      <error message="failed on teardown with &quot;RuntimeError: teardown&quot;">tests/test_auth.py:11: RuntimeError</error>
+    </testcase>
+    <testcase classname="tests.test_auth" name="test_fine" time="0.000" />
+  </testsuite>
+</testsuites>
