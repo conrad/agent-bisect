@@ -3,11 +3,14 @@
 All SQL in agent-bisect lives in this module.
 """
 
+import json
 import sqlite3
 import time
 from collections.abc import Generator
 from contextlib import contextmanager
 from pathlib import Path
+
+from agent_bisect.interfaces import Run, Step
 
 BUSY_TIMEOUT_MS = 30_000
 
@@ -116,6 +119,10 @@ MIGRATIONS: tuple[tuple[str, ...], ...] = (
 SCHEMA_VERSION = len(MIGRATIONS)
 
 
+class RunNotFoundError(LookupError):
+    """No run has the requested id."""
+
+
 def connect(path: Path | str) -> sqlite3.Connection:
     """Open the database with WAL, foreign keys and a busy timeout.
 
@@ -190,3 +197,134 @@ def migrate(conn: sqlite3.Connection) -> int:
             for statement in MIGRATIONS[current]:
                 conn.execute(statement)
             conn.execute("INSERT INTO schema_version (version) VALUES (?)", (current + 1,))
+
+
+def _encode_json(value: object) -> str:
+    """Encode `value` as JSON, refusing anything that wouldn't read back equal.
+
+    Keys keep their order, so a replayed payload matches the original.
+    """
+    text = json.dumps(value, separators=(",", ":"), ensure_ascii=True, allow_nan=False)
+    if json.loads(text) != value:
+        raise ValueError(f"value would not survive a JSON round trip: {value!r:.200}")
+    return text
+
+
+def save_run(conn: sqlite3.Connection, run: Run) -> None:
+    """Insert a new run. An existing run id or trace id is an `IntegrityError`."""
+    conn.execute(
+        "INSERT INTO runs ("
+        " run_id, trace_id, agent_version, task_spec_hash, initial_tree_sha, final_status,"
+        " created_at, parent_run_id, replay_from_step, oracle_exit_code, oracle_stderr,"
+        " failing_artifacts, total_input_tokens, total_output_tokens"
+        ") VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        (
+            run.run_id,
+            run.trace_id,
+            run.agent_version,
+            run.task_spec_hash,
+            run.initial_tree_sha,
+            run.final_status,
+            run.created_at,
+            run.parent_run_id,
+            run.replay_from_step,
+            run.oracle_exit_code,
+            run.oracle_stderr,
+            _encode_json(list(run.failing_artifacts)),
+            run.total_input_tokens,
+            run.total_output_tokens,
+        ),
+    )
+
+
+def get_run(conn: sqlite3.Connection, run_id: str) -> Run:
+    row = conn.execute(
+        "SELECT run_id, trace_id, agent_version, task_spec_hash, initial_tree_sha, final_status,"
+        " created_at, parent_run_id, replay_from_step, oracle_exit_code, oracle_stderr,"
+        " failing_artifacts, total_input_tokens, total_output_tokens"
+        " FROM runs WHERE run_id = ?",
+        (run_id,),
+    ).fetchone()
+    if row is None:
+        raise RunNotFoundError(run_id)
+    return Run(
+        run_id=row[0],
+        trace_id=row[1],
+        agent_version=row[2],
+        task_spec_hash=row[3],
+        initial_tree_sha=row[4],
+        final_status=row[5],
+        created_at=row[6],
+        parent_run_id=row[7],
+        replay_from_step=row[8],
+        oracle_exit_code=row[9],
+        oracle_stderr=row[10],
+        failing_artifacts=() if row[11] is None else tuple(json.loads(row[11])),
+        total_input_tokens=row[12],
+        total_output_tokens=row[13],
+    )
+
+
+def save_step(conn: sqlite3.Connection, step: Step) -> None:
+    """Insert a new step of a saved run.
+
+    A payload that JSON can't preserve raises `ValueError` or `TypeError`, and
+    nothing is written.
+    """
+    action = _encode_json(step.action_payload)
+    observation = (
+        None if step.observation_payload is None else _encode_json(step.observation_payload)
+    )
+    conn.execute(
+        "INSERT INTO steps ("
+        " step_id, run_id, step_index, span_id, operation_name, prompt_messages_hash,"
+        " action_payload, post_state_sha, latency_ms, model_name, tool_name,"
+        " observation_payload, input_tokens, output_tokens"
+        ") VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        (
+            step.step_id,
+            step.run_id,
+            step.step_index,
+            step.span_id,
+            step.operation_name,
+            step.prompt_messages_hash,
+            action,
+            step.post_state_sha,
+            step.latency_ms,
+            step.model_name,
+            step.tool_name,
+            observation,
+            step.input_tokens,
+            step.output_tokens,
+        ),
+    )
+
+
+def get_steps(conn: sqlite3.Connection, run_id: str) -> list[Step]:
+    """The run's steps in `step_index` order; empty if it has none."""
+    rows = conn.execute(
+        "SELECT step_id, run_id, step_index, span_id, operation_name, prompt_messages_hash,"
+        " action_payload, post_state_sha, latency_ms, model_name, tool_name,"
+        " observation_payload, input_tokens, output_tokens"
+        " FROM steps WHERE run_id = ? ORDER BY step_index",
+        (run_id,),
+    ).fetchall()
+    return [
+        Step(
+            step_id=row[0],
+            run_id=row[1],
+            step_index=row[2],
+            span_id=row[3],
+            operation_name=row[4],
+            prompt_messages_hash=row[5],
+            action_payload=json.loads(row[6]),
+            post_state_sha=row[7],
+            latency_ms=row[8],
+            model_name=row[9],
+            tool_name=row[10],
+            observation_payload=None if row[11] is None else json.loads(row[11]),
+            input_tokens=row[12],
+            output_tokens=row[13],
+        )
+        for row in rows
+    ]
