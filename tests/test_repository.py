@@ -263,6 +263,8 @@ def test_steps_come_back_ordered_by_step_index(conn: sqlite3.Connection) -> None
         save_step(conn, make_step("r1", index))
         save_step(conn, make_step("r2", index))
 
+    # Without this the index returns the rows sorted even if the query doesn't ask.
+    conn.execute("PRAGMA reverse_unordered_selects = ON")
     assert get_steps(conn, "r1") == [make_step("r1", i) for i in (1, 2, 3, 10, 11)]
 
 
