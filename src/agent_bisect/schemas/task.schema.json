@@ -27,7 +27,7 @@
       "additionalProperties": false,
       "properties": {
         "max_steps": {"type": "integer", "minimum": 1, "default": 80},
-        "max_tokens": {"type": "integer", "minimum": 1, "description": "Input plus output tokens for the whole run."}
+        "max_tokens": {"type": "integer", "minimum": 1, "description": "Input plus output tokens for the whole run. Cache reads and writes count as input."}
       }
     },
     "network": {"type": "boolean", "default": false, "description": "Whether bash commands may reach the network."}

@@ -141,7 +141,7 @@ A throwaway experiment that tests the core assumptions before anything is built.
 - [x] 7: Test models
 - [x] 8: File tools
 - [x] 9: Command sandbox and the `bash` tool
-- [ ] 10: Agent loop
+- [x] 10: Agent loop
 - [ ] 11: Oracle runner
 - [ ] 12: `run` and `list` commands
 - [ ] 13: Anthropic adapter
@@ -184,7 +184,7 @@ A throwaway experiment that tests the core assumptions before anything is built.
     - A step that doesn't change files carries the previous SHA forward.
     - The step cap and token budget end the run with `TIMEOUT` or `BUDGET_EXCEEDED`.
     - I1, I5 and I7 hold.
-    - *Budget (`bench`):* the harness adds under 50 ms per step, not counting the model and tools.
+    - *Budget (`bench`):* the harness adds under 50 ms per step on a 1,000-file workspace, with a file changed at every step and the snapshot included, not counting the model and tools.
 11. **Oracle runner.** Run the oracle command inside the command sandbox, and capture the exit code and stderr. Parse the failing artifacts, starting with pytest JUnit XML.
     *Done when:* fixture JUnit files with zero failures, several failures, a collection error and an oracle timeout each give the right status and artifacts.
 12. **`run` and `list` commands,** with the task file format and `--suite` support.

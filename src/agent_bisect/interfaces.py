@@ -66,6 +66,11 @@ class ToolSpec:
 
 @dataclass(frozen=True, slots=True)
 class Usage:
+    """One model call's token counts.
+
+    `input_tokens` excludes both cache counts, so the input's size is the sum of the three.
+    """
+
     input_tokens: int = 0
     output_tokens: int = 0
     cache_read_tokens: int = 0
@@ -172,6 +177,8 @@ class OracleResult:
 # --- Runs and steps -------------------------------------------------------------
 
 type RunStatus = Literal["PASS", "FAIL", "TIMEOUT", "BUDGET_EXCEEDED", "INTERRUPTED"]
+"""`INTERRUPTED` also means "not judged yet": a run has it until a limit or the oracle
+gives it another."""
 type OperationName = Literal["chat", "execute_tool"]
 
 
@@ -207,8 +214,10 @@ class Step:
     post_state_sha: str
     """Tree SHA of the workspace after this step (copied forward if unchanged)."""
     latency_ms: int
+    """The model call only, without the tools."""
     model_name: str | None = None
     tool_name: str | None = None
     observation_payload: JsonObject | None = None
     input_tokens: int = 0
+    """Cache reads and writes included."""
     output_tokens: int = 0
