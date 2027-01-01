@@ -37,6 +37,7 @@ _LOCK_FLAGS = stat.UF_IMMUTABLE | stat.UF_APPEND | stat.UF_NOUNLINK
 _DELETE_TRIES = 3
 # For all the tries together.
 _DELETE_TIMEOUT_S = 30.0
+_RESTORE_TIMEOUT_S = 30.0
 _OPEN_FOLDER = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
 
 _log = logging.getLogger(__name__)
@@ -235,21 +236,42 @@ class CommandSandbox:
 
 
 def _give_back(workspace: Path) -> None:
-    """Give the owner back access to the workspace folder, if a command took it away.
+    """Give the owner back the access to the workspace that a command took away.
 
-    After a `chmod 644 .`, say, no later command could start there, not even one to undo it.
-    Snapshots don't record a folder's mode, so a replay doesn't see the difference. A failure
-    is only logged, to keep the command's result.
+    Without it the workspace can't be snapshotted, and after a `chmod 644 .`, say, no later
+    command could even start there to undo it. Folders get the owner's `rwx`, and files and
+    links get owner read. Of all that, a snapshot records only whether a file is executable,
+    so a replay doesn't see the difference. No link is followed. A failure is only logged, to
+    keep the command's result, and so is running out of time, as in `_delete_tree`.
     """
+    deadline = time.monotonic() + _RESTORE_TIMEOUT_S
+    errors: list[OSError] = []
     try:
-        info = workspace.stat()
-        if info.st_mode & stat.S_IRWXU == stat.S_IRWXU:
-            return
-        if info.st_flags & _LOCK_FLAGS:
-            os.chflags(workspace, info.st_flags & ~_LOCK_FLAGS)
-        os.chmod(workspace, stat.S_IMODE(info.st_mode) | stat.S_IRWXU)
+        _restore_access(str(workspace), str(workspace))
+        # Top down, so each folder is restored before `fwalk` tries to open it.
+        for folder, folders, files, folder_fd in os.fwalk(workspace, onerror=errors.append):
+            for name in folders + files:
+                if time.monotonic() >= deadline:
+                    raise TimeoutError(f"gave up after {_RESTORE_TIMEOUT_S:g} s")
+                try:
+                    _restore_access(name, os.path.join(folder, name), dir_fd=folder_fd)
+                except OSError as error:
+                    errors.append(error)
     except OSError as error:
-        _log.warning("couldn't restore access to the workspace %s: %s", workspace, error)
+        errors.insert(0, error)
+    if errors:
+        _log.warning("couldn't restore access to the workspace %s: %s", workspace, errors[:3])
+
+
+def _restore_access(name: str, path: str, *, dir_fd: int | None = None) -> None:
+    info = os.stat(name, dir_fd=dir_fd, follow_symlinks=False)
+    needed = stat.S_IRWXU if stat.S_ISDIR(info.st_mode) else stat.S_IRUSR
+    if info.st_mode & needed == needed:
+        return
+    if info.st_flags & _LOCK_FLAGS:
+        # By `path`, with the same risk as in `_unlock`.
+        os.chflags(path, info.st_flags & ~_LOCK_FLAGS, follow_symlinks=False)
+    os.chmod(name, stat.S_IMODE(info.st_mode) | needed, dir_fd=dir_fd, follow_symlinks=False)
 
 
 def _delete_tree(top: Path) -> None:
