@@ -82,8 +82,10 @@ class Models:
         return Model("requested-model", client)
 
 
-def writes(content: str) -> list[ModelResponse]:
-    return [respond(call("write_file", path="wordstats.py", content=content)), done()]
+def writes(*contents: str) -> list[ModelResponse]:
+    """A step that writes `wordstats.py` for each of `contents`, then the reply that ends it."""
+    calls = [call("write_file", path="wordstats.py", content=content) for content in contents]
+    return [*(respond(one) for one in calls), done()]
 
 
 def write_task(project: Project, task_id: str, name: str | None = None, **fields: Any) -> str:
@@ -317,6 +319,14 @@ def test_a_finished_run_gets_the_oracles_verdict(
     assert run.failing_artifacts == failing
     [cwd] = fake.cwds
     assert not cwd.exists()
+
+
+def test_the_oracle_judges_the_state_after_the_last_step(project: Project, fake: Fake) -> None:
+    path = write_task(project, "t")
+
+    assert run_task(path, Models({"t": writes(WRONG, FIX)})) == 0
+
+    assert only(project).final_status == "PASS"
 
 
 def test_an_oracle_error_leaves_the_run_unjudged(
@@ -572,7 +582,9 @@ def test_list_status_fail_shows_only_the_failing_task(
         pytest.skip(reason)
     write_task(project, "passing", "a")
     write_task(project, "failing", "b")
-    models = Models({"passing": writes(FIX), "failing": writes(WRONG)})
+    # Each run changes the file twice, so that its steps leave different states.
+    written = {"passing": (WRONG, FIX), "failing": (FIX, WRONG)}
+    models = Models({task_id: writes(*contents) for task_id, contents in written.items()})
 
     assert main(["run", "--suite", "tasks"], new_model=models) == 0
     capsys.readouterr()
@@ -583,25 +595,26 @@ def test_list_status_fail_shows_only_the_failing_task(
     assert [row[1:3] for row in lines(capsys)[1:]] == [["FAIL", "failing"]]
 
     # Milestone 2: every step has the prompt that was sent and the state it left.
-    final = {"passing": FIX, "failing": WRONG}
     start = (SAMPLE_TASK_DIR / "workspace" / "wordstats.py").read_text()
     with open_stores(project) as stores:
         runs = {
             json.loads(stores.blobs.get(run.task_spec_hash))["id"]: run
             for run in repository.list_runs(stores.conn)
         }
-        assert set(runs) == set(final)
+        assert set(runs) == set(written)
         for task_id, run in runs.items():
             steps = repository.get_steps(stores.conn, run.run_id)
             requests = models.clients[task_id].requests
-            assert len(steps) == len(requests) == 2
-            for step, sent in zip(steps, requests, strict=True):
+            assert len(steps) == len(requests) == 3
+            # The last step is the reply, which writes nothing.
+            left = [*written[task_id], written[task_id][-1]]
+            for step, sent, content in zip(steps, requests, left, strict=True):
                 messages = [asdict(message) for message in sent.messages]
                 stored = json.loads(stores.blobs.get(step.prompt_messages_hash))
                 assert stored == json.loads(json.dumps(messages))
                 mounted = project.base / f"mounted-{step.step_id}"
                 stores.mounter.mount(step.post_state_sha, mounted)
-                assert (mounted / "wordstats.py").read_text() == final[task_id]
+                assert (mounted / "wordstats.py").read_text() == content
             initial = project.base / f"initial-{run.run_id}"
             stores.mounter.mount(run.initial_tree_sha, initial)
             assert (initial / "wordstats.py").read_text() == start
