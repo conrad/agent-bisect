@@ -493,6 +493,63 @@ def test_an_unknown_tool_error_names_the_tools(project: Project, stores: Stores)
     assert all(tool.spec.name in content for tool in FILE_TOOLS)
 
 
+@pytest.mark.parametrize(
+    ("name", "tool_input", "recorded_name", "recorded_input", "error"),
+    [
+        (
+            "read_file",
+            {"path": float("inf")},
+            "read_file",
+            {"path": "Infinity"},
+            "invalid_input",
+        ),
+        (
+            "write",
+            {"b": [float("nan"), {"a": float("-inf")}], "a": 1.5},
+            "write",
+            {"b": ["NaN", {"a": "-Infinity"}], "a": 1.5},
+            "invalid_input",
+        ),
+        ("tele\ud800port", {}, "tele\\ud800port", {}, "unknown_tool"),
+    ],
+    ids=["infinity", "nested", "surrogate-name"],
+)
+def test_a_call_that_cant_be_stored_is_recorded_as_an_error_and_the_run_continues(
+    project: Project,
+    stores: Stores,
+    name: str,
+    tool_input: JsonObject,
+    recorded_name: str,
+    recorded_input: JsonObject,
+    error: str,
+) -> None:
+    ran: list[JsonObject] = []
+
+    def write(given: JsonObject, root: Path) -> Observation:
+        ran.append(given)
+        return Observation("ok")
+
+    client = scripted([respond(ToolUseBlock("t9", name, tool_input)), done()])
+    agent = make_agent(client, (*FILE_TOOLS, FunctionTool("write", write)))
+
+    result = run_agent(agent, make_task(project), stores)
+
+    assert result.ending == "FINISHED"
+    assert ran == []
+    (first, second) = get_steps(stores.conn, result.run_id)
+    assert first.action_payload["tool_calls"] == [{"name": recorded_name, "input": recorded_input}]
+    assert first.tool_name == recorded_name
+    (recorded_result,) = results_of(first)
+    assert recorded_result["is_error"]
+    assert recorded_result["data"]["error"] == error
+    assert client.requests[1].messages[1:] == (
+        Message("assistant", (ToolUseBlock("t9", recorded_name, recorded_input),)),
+        Message("user", (ToolResultBlock("t9", recorded_result["content"], is_error=True),)),
+    )
+    blob = json.loads(stores.blobs.get(second.prompt_messages_hash))
+    assert blob == [as_json(m) for m in client.requests[1].messages]
+
+
 # --- The sandbox and set-up ---------------------------------------------------------
 
 

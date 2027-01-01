@@ -18,7 +18,7 @@ import time
 import uuid
 from collections.abc import Generator, Mapping, Sequence
 from contextlib import contextmanager
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, replace
 from datetime import UTC, datetime
 from pathlib import Path
 from types import FrameType
@@ -26,6 +26,7 @@ from typing import Literal
 
 from agent_bisect.blobs import BlobStore
 from agent_bisect.interfaces import (
+    ContentBlock,
     JsonObject,
     JsonValue,
     Message,
@@ -161,8 +162,11 @@ def _run_steps(
         response = agent.client.complete(request)
         latency_ms = round((time.perf_counter() - start) * 1000)
 
-        calls = [block for block in response.content if isinstance(block, ToolUseBlock)]
-        observations = [_call_tool(tools, call, root) for call in calls]
+        asked = [block for block in response.content if isinstance(block, ToolUseBlock)]
+        observations = [_call_tool(tools, call, root) for call in asked]
+        # From here on, the calls as they're recorded and sent back.
+        content = tuple(_storable(block) for block in response.content)
+        calls = [block for block in content if isinstance(block, ToolUseBlock)]
         # Even after an error, as the tool may have changed something before it failed.
         if any(call.name in tools and tools[call.name].changes_files for call in calls):
             state = stores.mounter.store.snapshot(root)
@@ -192,7 +196,7 @@ def _run_steps(
             return "FINISHED"
         if task.max_total_tokens is not None and spent >= task.max_total_tokens:
             return "BUDGET_EXCEEDED"
-        messages.append(Message("assistant", response.content))
+        messages.append(Message("assistant", content))
         results = tuple(
             ToolResultBlock(call.id, observation.content, observation.is_error)
             for call, observation in zip(calls, observations, strict=True)
@@ -208,7 +212,32 @@ def _call_tool(tools: Mapping[str, Tool], call: ToolUseBlock, root: Path) -> Obs
             "unknown_tool",
             f"there is no tool named {call.name!r}. The tools are: {', '.join(tools)}",
         )
+    if not _is_json(call.input):
+        return error_observation("invalid_input", "NaN and infinite numbers aren't allowed")
     return tool.run(call.input, root)
+
+
+def _is_json(value: JsonObject) -> bool:
+    """Whether `value` holds no NaN or infinity, which Python's parser lets through."""
+    try:
+        json.dumps(value, allow_nan=False)
+    except ValueError:
+        return False
+    return True
+
+
+def _storable(block: ContentBlock) -> ContentBlock:
+    """`block`, with anything in a tool call that can't be stored written out as text.
+
+    That's NaN or an infinity in its input, and a lone surrogate in its name.
+    """
+    if not isinstance(block, ToolUseBlock):
+        return block
+    tool_input = block.input
+    if not _is_json(tool_input):
+        tool_input = json.loads(json.dumps(tool_input), parse_constant=str)
+    name = block.name.encode(errors="backslashreplace").decode()
+    return replace(block, name=name, input=tool_input)
 
 
 def _action(response: ModelResponse, calls: Sequence[ToolUseBlock]) -> JsonObject:
