@@ -7,7 +7,8 @@ the sandbox won't start, `SandboxError` is raised.
 
 `HOME` and `TMPDIR` are one directory, new for each command and deleted after it. Snapshots
 don't include it, so anything a command kept there would be missing from a replay. What can't
-be deleted is left behind with a warning, so that the command's result isn't lost.
+be deleted, or would take too long to, is left behind with a warning, so that the command's
+result isn't lost.
 
 `system.sb` and the names in the profile are Apple's private interface, so a macOS update
 can change them. `tests/test_sandbox_i9.py` shows whether they still hold.
@@ -18,6 +19,7 @@ import os
 import stat
 import sys
 import tempfile
+import time
 import uuid
 from collections.abc import Sequence
 from dataclasses import dataclass
@@ -33,6 +35,8 @@ _SYSTEM_PATH = "/usr/bin:/bin:/usr/sbin:/sbin"
 _START_TIMEOUT_S = 30.0
 _LOCK_FLAGS = stat.UF_IMMUTABLE | stat.UF_APPEND | stat.UF_NOUNLINK
 _DELETE_TRIES = 3
+# For all the tries together.
+_DELETE_TIMEOUT_S = 30.0
 _OPEN_FOLDER = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
 
 _log = logging.getLogger(__name__)
@@ -227,19 +231,25 @@ def _delete_tree(top: Path) -> None:
     """Delete `top`, whatever a command left in it. No link is followed.
 
     What can't be deleted is left behind and logged. Raising would throw away the command's
-    result, or replace the exception that's already on its way.
+    result, or replace the exception that's already on its way. The same goes for what's left
+    when time runs out: a process that left the group can add to the tree faster than it's
+    deleted, and the command's timeout doesn't cover this.
     """
+    deadline = time.monotonic() + _DELETE_TIMEOUT_S
     errors: list[OSError] = []
     # More than once, in case something appears while the tree is being deleted.
     for _ in range(_DELETE_TRIES):
-        errors = _try_delete_tree(top)
+        errors = _try_delete_tree(top, deadline)
         if not os.path.lexists(top):
             return
+        if time.monotonic() >= deadline:
+            errors.insert(0, TimeoutError(f"gave up after {_DELETE_TIMEOUT_S:g} s"))
+            break
     _log.warning("couldn't delete the temp directory %s: %s", top, errors[:3])
 
 
-def _try_delete_tree(top: Path) -> list[OSError]:
-    """Go over `top` once, deleting all that can be. Returns what went wrong."""
+def _try_delete_tree(top: Path, deadline: float) -> list[OSError]:
+    """Go over `top` once, deleting all that can be by `deadline`. Returns what went wrong."""
     try:
         _unlock(str(top), str(top))
         top_fd = os.open(top, _OPEN_FOLDER)
@@ -251,12 +261,14 @@ def _try_delete_tree(top: Path) -> list[OSError]:
     # link put in a folder's place leads nowhere.
     pending = ["."]
     try:
-        while pending:
+        while pending and time.monotonic() < deadline:
             name = pending.pop()
             try:
                 folder_fd = os.open(name, _OPEN_FOLDER, dir_fd=top_fd)
                 try:
                     for entry in os.listdir(folder_fd):
+                        if time.monotonic() >= deadline:
+                            break
                         try:
                             if _unlock(entry, str(top / name / entry), dir_fd=folder_fd):
                                 moved = uuid.uuid4().hex

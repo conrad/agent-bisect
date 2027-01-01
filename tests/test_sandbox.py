@@ -10,6 +10,7 @@ import shutil
 import stat
 import subprocess
 import sys
+import time
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -410,6 +411,54 @@ def test_files_that_vanish_while_the_temp_directory_is_deleted(
         result = CommandSandbox(home=home).run(["/bin/ls"], root)
 
     assert not result.temp_dir.exists()
+
+
+@pytest.mark.parametrize("shape", ["ever_deeper", "many_files"])
+def test_deleting_the_temp_directory_has_a_time_limit(
+    recorder: Recorder,
+    root: Path,
+    home: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+    shape: str,
+) -> None:
+    listdir, unlink = os.listdir, os.unlink
+    # Without a limit, the cleanup goes on until here and deletes everything.
+    stop = time.monotonic() + 5
+
+    # Stands in for a process that left the group, and nests another folder in each one.
+    def nesting_listdir(folder: int) -> list[str]:
+        if time.monotonic() < stop:
+            time.sleep(0.01)
+            os.mkdir("d", dir_fd=folder)
+        return listdir(folder)
+
+    def slow_unlink(path: str, *, dir_fd: int | None = None) -> None:
+        time.sleep(0.01)
+        unlink(path, dir_fd=dir_fd)
+
+    def command(call: Call) -> ProcessResult:
+        for number in range(500):
+            Path(call.env["TMPDIR"], f"file{number}").write_text("x")
+        return OK
+
+    if shape == "many_files":
+        recorder.command = command
+    try:
+        with monkeypatch.context() as patch:
+            patch.setattr(sandbox, "_DELETE_TIMEOUT_S", 0.2, raising=False)
+            if shape == "ever_deeper":
+                patch.setattr(os, "listdir", nesting_listdir)
+            else:
+                patch.setattr(os, "unlink", slow_unlink)
+            result = CommandSandbox(home=home).run(["/bin/ls"], root)
+
+        assert result.process == OK
+        assert result.temp_dir.exists()
+        assert [record.levelno for record in caplog.records] == [logging.WARNING]
+        assert "gave up after 0.2 s" in caplog.text
+    finally:
+        shutil.rmtree(recorder.calls[0].env["TMPDIR"], ignore_errors=True)
 
 
 # --- What is refused -------------------------------------------------------------
