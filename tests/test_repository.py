@@ -15,17 +15,19 @@ from hypothesis import given, settings
 from hypothesis import strategies as st
 
 import agent_bisect
-from agent_bisect.interfaces import JsonValue, Run, RunStatus, Step
+from agent_bisect.interfaces import JsonValue, OracleResult, Run, RunStatus, Step
 from agent_bisect.repository import (
     RunNotFoundError,
     connect,
     get_run,
     get_steps,
+    list_runs,
     migrate,
     record_step,
     save_run,
     save_step,
     set_final_status,
+    set_verdict,
 )
 from fixtures.builders import make_run, make_step
 
@@ -335,6 +337,47 @@ def test_set_final_status_changes_only_the_status(conn: sqlite3.Connection) -> N
 def test_set_final_status_of_an_unknown_run_raises(conn: sqlite3.Connection) -> None:
     with pytest.raises(RunNotFoundError):
         set_final_status(conn, "nope", "TIMEOUT")
+
+
+def test_set_verdict_changes_only_the_verdict_of_that_run(conn: sqlite3.Connection) -> None:
+    run = make_run("r1", final_status="INTERRUPTED", total_input_tokens=7)
+    other = make_run("r2", final_status="INTERRUPTED")
+    save_run(conn, run)
+    save_run(conn, other)
+    failing = ("t::a", "t::b")
+
+    set_verdict(conn, "r1", "FAIL", OracleResult("FAIL", 1, "boom\n", failing))
+
+    assert get_run(conn, "r1") == replace(
+        run,
+        final_status="FAIL",
+        oracle_exit_code=1,
+        oracle_stderr="boom\n",
+        failing_artifacts=failing,
+    )
+    assert get_run(conn, "r2") == other
+
+
+def test_set_verdict_of_an_unknown_run_raises(conn: sqlite3.Connection) -> None:
+    with pytest.raises(RunNotFoundError):
+        set_verdict(conn, "nope", "PASS", OracleResult("PASS", 0, ""))
+
+
+def test_list_runs_is_newest_first_and_filters_by_status(conn: sqlite3.Connection) -> None:
+    assert list_runs(conn) == []
+    runs = [
+        make_run("b", created_at="2026-01-02 00:00:00", final_status="PASS"),
+        make_run("a", created_at="2026-01-03 00:00:00"),
+        make_run("c", created_at="2026-01-02 00:00:00", failing_artifacts=("t::a",)),
+    ]
+    for run in runs:
+        save_run(conn, run)
+    b, a, c = runs
+
+    assert list_runs(conn) == [a, c, b]
+    assert list_runs(conn, "FAIL") == [a, c]
+    assert list_runs(conn, "PASS") == [b]
+    assert list_runs(conn, "TIMEOUT") == []
 
 
 # --- No SQL outside the repository module -----------------------------------------

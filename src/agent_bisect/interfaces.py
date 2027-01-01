@@ -178,7 +178,7 @@ class OracleResult:
 
 type RunStatus = Literal["PASS", "FAIL", "TIMEOUT", "BUDGET_EXCEEDED", "INTERRUPTED"]
 """`INTERRUPTED` also means "not judged yet": a run has it until a limit or the oracle
-gives it another."""
+gives it another. An oracle `ERROR` is no verdict, so it leaves the run `INTERRUPTED`."""
 type OperationName = Literal["chat", "execute_tool"]
 
 

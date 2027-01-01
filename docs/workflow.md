@@ -1,6 +1,6 @@
 # How agent-bisect is used
 
-> **Status:** This describes the planned v1, which nothing implements yet. Commands, flags and output formats are proposals. The sample output below is illustrative, not from a real run.
+> **Status:** This describes the planned v1, which is only partly built. `list` works. `run` checks task files but can't call a model until the Anthropic adapter (Step 13) exists. The other commands, their flags and output formats are proposals. The sample output below is illustrative, not from a real run.
 
 ## Who it's for
 

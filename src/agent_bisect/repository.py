@@ -6,11 +6,12 @@ All SQL in agent-bisect lives in this module.
 import json
 import sqlite3
 import time
-from collections.abc import Generator
+from collections.abc import Generator, Sequence
 from contextlib import contextmanager
 from pathlib import Path
+from typing import Any
 
-from agent_bisect.interfaces import Run, RunStatus, Step
+from agent_bisect.interfaces import OracleResult, Run, RunStatus, Step
 
 BUSY_TIMEOUT_MS = 30_000
 
@@ -118,6 +119,13 @@ MIGRATIONS: tuple[tuple[str, ...], ...] = (
 
 SCHEMA_VERSION = len(MIGRATIONS)
 
+# In the order `_run_from_row` reads them.
+_RUN_COLUMNS = (
+    "run_id, trace_id, agent_version, task_spec_hash, initial_tree_sha, final_status,"
+    " created_at, parent_run_id, replay_from_step, oracle_exit_code, oracle_stderr,"
+    " failing_artifacts, total_input_tokens, total_output_tokens"
+)
+
 
 class RunNotFoundError(LookupError):
     """No run has the requested id."""
@@ -129,9 +137,14 @@ def connect(path: Path | str) -> sqlite3.Connection:
     The connection is in autocommit mode; group writes with explicit transactions.
     """
     conn = sqlite3.connect(path, autocommit=True, timeout=BUSY_TIMEOUT_MS / 1000)
-    conn.execute(f"PRAGMA busy_timeout = {BUSY_TIMEOUT_MS}")
-    conn.execute("PRAGMA foreign_keys = ON")
-    _enable_wal(conn)
+    try:
+        conn.execute(f"PRAGMA busy_timeout = {BUSY_TIMEOUT_MS}")
+        conn.execute("PRAGMA foreign_keys = ON")
+        _enable_wal(conn)
+    except BaseException:
+        # Such as a file that isn't a database.
+        conn.close()
+        raise
     return conn
 
 
@@ -238,15 +251,23 @@ def save_run(conn: sqlite3.Connection, run: Run) -> None:
 
 
 def get_run(conn: sqlite3.Connection, run_id: str) -> Run:
-    row = conn.execute(
-        "SELECT run_id, trace_id, agent_version, task_spec_hash, initial_tree_sha, final_status,"
-        " created_at, parent_run_id, replay_from_step, oracle_exit_code, oracle_stderr,"
-        " failing_artifacts, total_input_tokens, total_output_tokens"
-        " FROM runs WHERE run_id = ?",
-        (run_id,),
-    ).fetchone()
+    row = conn.execute(f"SELECT {_RUN_COLUMNS} FROM runs WHERE run_id = ?", (run_id,)).fetchone()
     if row is None:
         raise RunNotFoundError(run_id)
+    return _run_from_row(row)
+
+
+def list_runs(conn: sqlite3.Connection, status: RunStatus | None = None) -> list[Run]:
+    """Every run, or those with `status`, newest first."""
+    where, parameters = ("", ()) if status is None else (" WHERE final_status = ?", (status,))
+    rows = conn.execute(
+        f"SELECT {_RUN_COLUMNS} FROM runs{where} ORDER BY created_at DESC, run_id DESC",
+        parameters,
+    ).fetchall()
+    return [_run_from_row(row) for row in rows]
+
+
+def _run_from_row(row: Sequence[Any]) -> Run:
     return Run(
         run_id=row[0],
         trace_id=row[1],
@@ -317,6 +338,25 @@ def record_step(conn: sqlite3.Connection, step: Step) -> None:
 def set_final_status(conn: sqlite3.Connection, run_id: str, status: RunStatus) -> None:
     """Change a saved run's status."""
     cursor = conn.execute("UPDATE runs SET final_status = ? WHERE run_id = ?", (status, run_id))
+    if cursor.rowcount == 0:
+        raise RunNotFoundError(run_id)
+
+
+def set_verdict(
+    conn: sqlite3.Connection, run_id: str, status: RunStatus, oracle: OracleResult
+) -> None:
+    """Store what the oracle found, and the run's status, in one write."""
+    cursor = conn.execute(
+        "UPDATE runs SET final_status = ?, oracle_exit_code = ?, oracle_stderr = ?,"
+        " failing_artifacts = ? WHERE run_id = ?",
+        (
+            status,
+            oracle.exit_code,
+            oracle.stderr,
+            _encode_json(list(oracle.failing_artifacts)),
+            run_id,
+        ),
+    )
     if cursor.rowcount == 0:
         raise RunNotFoundError(run_id)
 
