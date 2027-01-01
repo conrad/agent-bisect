@@ -205,7 +205,7 @@ class CommandSandbox:
             finally:
                 _give_back(workspace)
         finally:
-            _delete_tree(temp_dir)
+            delete_tree(temp_dir)
         return SandboxResult(process, temp_dir)
 
     def _refuse_home(self, path: Path, what: str) -> None:
@@ -242,7 +242,7 @@ def _give_back(workspace: Path) -> None:
     command could even start there to undo it. Folders get the owner's `rwx`, and files and
     links get owner read. Of all that, a snapshot records only whether a file is executable,
     so a replay doesn't see the difference. No link is followed. A failure is only logged, to
-    keep the command's result, and so is running out of time, as in `_delete_tree`.
+    keep the command's result, and so is running out of time, as in `delete_tree`.
     """
     deadline = time.monotonic() + _RESTORE_TIMEOUT_S
     errors: list[OSError] = []
@@ -274,7 +274,7 @@ def _restore_access(name: str, path: str, *, dir_fd: int | None = None) -> None:
     os.chmod(name, stat.S_IMODE(info.st_mode) | needed, dir_fd=dir_fd, follow_symlinks=False)
 
 
-def _delete_tree(top: Path) -> None:
+def delete_tree(top: Path) -> None:
     """Delete `top`, whatever a command left in it. No link is followed.
 
     What can't be deleted is left behind and logged. Raising would throw away the command's

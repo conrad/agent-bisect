@@ -10,7 +10,7 @@ from collections.abc import Generator
 from contextlib import contextmanager
 from pathlib import Path
 
-from agent_bisect.interfaces import Run, Step
+from agent_bisect.interfaces import Run, RunStatus, Step
 
 BUSY_TIMEOUT_MS = 30_000
 
@@ -298,6 +298,27 @@ def save_step(conn: sqlite3.Connection, step: Step) -> None:
             step.output_tokens,
         ),
     )
+
+
+def record_step(conn: sqlite3.Connection, step: Step) -> None:
+    """Save a step and add its tokens to the run totals, both or neither.
+
+    A failure is raised as by `save_step`.
+    """
+    with transaction(conn):
+        save_step(conn, step)
+        conn.execute(
+            "UPDATE runs SET total_input_tokens = total_input_tokens + ?,"
+            " total_output_tokens = total_output_tokens + ? WHERE run_id = ?",
+            (step.input_tokens, step.output_tokens, step.run_id),
+        )
+
+
+def set_final_status(conn: sqlite3.Connection, run_id: str, status: RunStatus) -> None:
+    """Change a saved run's status."""
+    cursor = conn.execute("UPDATE runs SET final_status = ? WHERE run_id = ?", (status, run_id))
+    if cursor.rowcount == 0:
+        raise RunNotFoundError(run_id)
 
 
 def get_steps(conn: sqlite3.Connection, run_id: str) -> list[Step]:

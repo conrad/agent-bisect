@@ -22,8 +22,10 @@ from agent_bisect.repository import (
     get_run,
     get_steps,
     migrate,
+    record_step,
     save_run,
     save_step,
+    set_final_status,
 )
 from fixtures.builders import make_run, make_step
 
@@ -270,6 +272,69 @@ def test_steps_come_back_ordered_by_step_index(conn: sqlite3.Connection) -> None
 
 def test_unknown_run_has_no_steps(conn: sqlite3.Connection) -> None:
     assert get_steps(conn, "nope") == []
+
+
+# --- Recording a step and ending a run ---------------------------------------------
+
+
+def test_record_step_adds_the_steps_tokens_to_the_run(conn: sqlite3.Connection) -> None:
+    run = make_run("r1")
+    save_run(conn, run)
+    steps = [make_step("r1", k, input_tokens=100 * k, output_tokens=k) for k in (1, 2, 3)]
+
+    for step in steps:
+        record_step(conn, step)
+
+    assert get_steps(conn, "r1") == steps
+    assert get_run(conn, "r1") == replace(run, total_input_tokens=600, total_output_tokens=6)
+
+
+@pytest.mark.parametrize(
+    ("changes", "error"),
+    [
+        ({"step_id": "another"}, sqlite3.IntegrityError),
+        ({"step_index": 2, "step_id": "r1-s0002", "action_payload": {"a": (1,)}}, ValueError),
+    ],
+    ids=["duplicate-index", "bad-payload"],
+)
+def test_a_step_that_cant_be_saved_adds_no_tokens(
+    conn: sqlite3.Connection, changes: dict[str, Any], error: type[Exception]
+) -> None:
+    save_run(conn, make_run("r1"))
+    record_step(conn, make_step("r1", 1))
+    before = get_run(conn, "r1"), get_steps(conn, "r1")
+
+    with pytest.raises(error):
+        record_step(conn, replace(make_step("r1", 1), **changes))
+
+    assert (get_run(conn, "r1"), get_steps(conn, "r1")) == before
+
+
+def test_a_step_is_not_kept_if_the_totals_cant_be_updated(conn: sqlite3.Connection) -> None:
+    save_run(conn, make_run("r1"))
+    conn.execute("CREATE TRIGGER refuse BEFORE UPDATE ON runs BEGIN SELECT RAISE(ABORT, 'no'); END")
+
+    with pytest.raises(sqlite3.IntegrityError, match="no"):
+        record_step(conn, make_step("r1", 1))
+
+    assert get_steps(conn, "r1") == []
+    assert not conn.in_transaction
+
+
+def test_set_final_status_changes_only_the_status(conn: sqlite3.Connection) -> None:
+    run = make_run("r1", final_status="INTERRUPTED")
+    save_run(conn, run)
+    save_run(conn, make_run("r2", final_status="INTERRUPTED"))
+
+    set_final_status(conn, "r1", "TIMEOUT")
+
+    assert get_run(conn, "r1") == replace(run, final_status="TIMEOUT")
+    assert get_run(conn, "r2").final_status == "INTERRUPTED"
+
+
+def test_set_final_status_of_an_unknown_run_raises(conn: sqlite3.Connection) -> None:
+    with pytest.raises(RunNotFoundError):
+        set_final_status(conn, "nope", "TIMEOUT")
 
 
 # --- No SQL outside the repository module -----------------------------------------

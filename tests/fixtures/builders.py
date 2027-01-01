@@ -57,7 +57,16 @@ def make_step(run_id: str, step_index: int, **overrides: Any) -> Step:
         latency_ms=100,
         model_name="test-model",
         tool_name="write_file",
-        observation_payload={"content": "ok", "is_error": False},
+        observation_payload={
+            "results": [
+                {
+                    "tool_use_id": f"toolu_{step_index}",
+                    "content": "ok",
+                    "is_error": False,
+                    "data": {},
+                }
+            ]
+        },
         input_tokens=1000 + step_index,
         output_tokens=50,
     )
